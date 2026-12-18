@@ -1,0 +1,336 @@
+import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+function normalizeTags(value) {
+  const values = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : [];
+
+  return [...new Set(
+    values.map((tag) => String(tag).trim()).filter(Boolean)
+  )].slice(0, 100);
+}
+
+function normalizeAttributes(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const result = {};
+
+  for (const [key, rawValue] of Object.entries(value)) {
+    const name = String(key).trim();
+    const attributeValue = Array.isArray(rawValue)
+      ? rawValue.map((item) => String(item).trim()).filter(Boolean).join(", ")
+      : String(rawValue ?? "").trim();
+
+    if (!name || name.length > 150 || attributeValue.length > 2000) {
+      return null;
+    }
+
+    if (attributeValue) result[name] = attributeValue;
+  }
+
+  return result;
+}
+
+function validImageUrl(value) {
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return undefined;
+    }
+
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function validateRow(row, index) {
+  const sku = String(row.sku || "").trim();
+  const name = String(row.name || "").trim();
+  const priceText = String(row.regularPrice ?? "").trim();
+  const regularPrice = Number(priceText);
+  const description = String(row.description || "").trim();
+  const brand = String(row.brand || "").trim();
+  const category = String(row.category || "").trim();
+
+  const errors = [];
+
+  if (!sku || sku.length > 80) {
+    errors.push("SKU is required and must be at most 80 characters.");
+  }
+
+  if (!name || name.length > 300) {
+    errors.push("Name is required and must be at most 300 characters.");
+  }
+
+  if (
+    !priceText ||
+    !/^\d{1,12}(\.\d{1,2})?$/.test(priceText) ||
+    !Number.isFinite(regularPrice) ||
+    regularPrice < 0
+  ) {
+    errors.push("Regular Price must be a valid non-negative number with up to 2 decimal places.");
+  }
+
+  if (description.length > 20000) {
+    errors.push("Description is too long.");
+  }
+
+  if (brand.length > 150 || category.length > 150) {
+    errors.push("Brand and Category must be at most 150 characters.");
+  }
+
+  const attributes = normalizeAttributes(row.attributes || {});
+
+  if (!attributes) {
+    errors.push("Invalid product attributes.");
+  }
+
+  const imageUrl = validImageUrl(String(row.imageUrl || "").trim());
+
+  if (imageUrl === undefined) {
+    errors.push("Image must be a valid HTTP or HTTPS URL.");
+  }
+
+  return {
+    index: index + 1,
+    sku,
+    name,
+    regularPrice,
+    description,
+    brand,
+    category,
+    tags: normalizeTags(row.tags),
+    imageUrl,
+    attributes: attributes || {},
+    errors,
+  };
+}
+
+export async function POST(request) {
+  let client;
+
+  try {
+    const access = await requirePermission("inventory", "create");
+    if (access.response) return access.response;
+
+    const body = await request.json();
+    const rows = body.rows;
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return NextResponse.json(
+        { success: false, message: "No product rows were provided." },
+        { status: 400 }
+      );
+    }
+
+    if (rows.length > 1000) {
+      return NextResponse.json(
+        { success: false, message: "Maximum 1,000 products can be imported in one batch." },
+        { status: 400 }
+      );
+    }
+
+    const validated = rows.map((row, index) =>
+      validateRow(row || {}, index)
+    );
+
+    const skuMap = new Map();
+
+    for (const row of validated) {
+      const key = row.sku.toLowerCase();
+
+      if (!key) continue;
+
+      if (skuMap.has(key)) {
+        row.errors.push("Duplicate SKU inside this Excel file.");
+        skuMap.get(key).errors.push("Duplicate SKU inside this Excel file.");
+      } else {
+        skuMap.set(key, row);
+      }
+    }
+
+    const invalidRows = validated.filter((row) => row.errors.length > 0);
+
+    if (invalidRows.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Please correct the invalid rows before importing.",
+          totalRows: rows.length,
+          validRows: rows.length - invalidRows.length,
+          invalidRows,
+        },
+        { status: 400 }
+      );
+    }
+
+    const skuValues = validated.map((row) => row.sku.toLowerCase());
+
+    const existingResult = await pool.query(
+      `
+        SELECT sku
+        FROM inventory_products
+        WHERE lower(trim(sku)) = ANY($1::text[])
+      `,
+      [skuValues]
+    );
+
+    if (existingResult.rowCount > 0) {
+      const existingSkus = new Set(
+        existingResult.rows.map((row) => row.sku.toLowerCase())
+      );
+
+      const duplicates = validated
+        .filter((row) => existingSkus.has(row.sku.toLowerCase()))
+        .map((row) => ({
+          row: row.index,
+          sku: row.sku,
+          error: "This SKU already exists in inventory.",
+        }));
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Some SKUs already exist. No products were imported.",
+          duplicates,
+        },
+        { status: 409 }
+      );
+    }
+
+    const batchId = randomUUID();
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const importedProducts = [];
+
+    for (const row of validated) {
+      const result = await client.query(
+        `
+          INSERT INTO inventory_products (
+            sku,
+            name,
+            description,
+            regular_price,
+            currency,
+            brand,
+            category,
+            tags,
+            image_url,
+            attributes,
+            created_by,
+            updated_by
+          )
+          VALUES ($1, $2, $3, $4, 'USD', $5, $6, $7, $8, $9::jsonb, $10, $10)
+          RETURNING *
+        `,
+        [
+          row.sku,
+          row.name,
+          row.description || null,
+          row.regularPrice,
+          row.brand || null,
+          row.category || null,
+          row.tags,
+          row.imageUrl,
+          JSON.stringify(row.attributes),
+          access.user.id,
+        ]
+      );
+
+      const product = result.rows[0];
+      importedProducts.push(product);
+
+      await client.query(
+        `
+          INSERT INTO inventory_product_history (
+            product_id,
+            sku,
+            action,
+            after_data,
+            import_batch_id,
+            created_by,
+            notes
+          )
+          VALUES ($1, $2, 'IMPORTED', $3::jsonb, $4, $5, $6)
+        `,
+        [
+          product.id,
+          product.sku,
+          JSON.stringify(product),
+          batchId,
+          access.user.id,
+          "Product imported from Excel/CSV.",
+        ]
+      );
+    }
+
+    await client.query(
+      `
+        INSERT INTO audit_logs (
+          user_id,
+          action,
+          entity_type,
+          entity_id,
+          details
+        )
+        VALUES ($1, 'INVENTORY_PRODUCTS_IMPORTED', 'inventory_import', NULL, $2::jsonb)
+      `,
+      [
+        access.user.id,
+        JSON.stringify({
+          batchId,
+          importedCount: importedProducts.length,
+          currency: "USD",
+        }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: `${importedProducts.length} products imported successfully.`,
+        batchId,
+        importedCount: importedProducts.length,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "An SKU already exists. No products were imported. Check the file and try again.",
+        },
+        { status: 409 }
+      );
+    }
+
+    console.error("Inventory import error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to import products." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}

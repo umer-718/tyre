@@ -1,0 +1,435 @@
+﻿"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+
+export default function AddStockPage() {
+  const [permissions, setPermissions] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [racks, setRacks] = useState([]);
+
+  const [search, setSearch] = useState("");
+  const [product, setProduct] = useState(null);
+  const [warehouseId, setWarehouseId] = useState("");
+  const [binId, setBinId] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [reference, setReference] = useState("");
+  const [notes, setNotes] = useState("");
+
+  const [loading, setLoading] = useState(true);
+  const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [receipt, setReceipt] = useState(null);
+
+  const canView = permissions.some(
+    p => p.module_key === "inventory" && p.action === "view"
+  );
+  const canCreate = permissions.some(
+    p => p.module_key === "inventory" && p.action === "create"
+  );
+  const canViewWarehouses = permissions.some(
+    p => p.module_key === "warehouses" && p.action === "view"
+  );
+
+  useEffect(() => {
+    async function initialize() {
+      try {
+        const [permissionResponse, warehouseResponse] = await Promise.all([
+          fetch("/api/permissions/current", { cache: "no-store" }),
+          fetch("/api/warehouses", { cache: "no-store" })
+        ]);
+
+        const [permissionData, warehouseData] = await Promise.all([
+          permissionResponse.json(),
+          warehouseResponse.json()
+        ]);
+
+        if (!permissionResponse.ok || !permissionData.success) {
+          throw new Error(permissionData.message || "Unable to check permissions.");
+        }
+
+        if (!warehouseResponse.ok || !warehouseData.success) {
+          throw new Error(warehouseData.message || "Unable to load warehouses.");
+        }
+
+        setPermissions(permissionData.permissions || []);
+        setWarehouses((warehouseData.warehouses || []).filter(w => w.is_active));
+      } catch (err) {
+        setError(err.message || "Unable to initialize Add Stock.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    initialize();
+  }, []);
+
+  useEffect(() => {
+    if (!canView || search.trim().length < 2) {
+      setProducts([]);
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      setSearching(true);
+
+      try {
+        const params = new URLSearchParams({
+          search: search.trim(),
+          status: "ACTIVE",
+          page: "1",
+          limit: "20"
+        });
+
+        const response = await fetch(`/api/inventory?${params}`, {
+          cache: "no-store"
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Product search failed.");
+        }
+
+        if (!cancelled) setProducts(data.products || []);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [search, canView]);
+
+  useEffect(() => {
+    if (!warehouseId) {
+      setRacks([]);
+      setBinId("");
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadLocations() {
+      setBinId("");
+
+      try {
+        const response = await fetch(
+          `/api/warehouse-locations?warehouseId=${encodeURIComponent(warehouseId)}`,
+          { cache: "no-store" }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Unable to load warehouse locations.");
+        }
+
+        if (!cancelled) setRacks(data.racks || []);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      }
+    }
+
+    loadLocations();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [warehouseId]);
+
+  const availableBins = useMemo(() => {
+    return racks
+      .filter(r => r.is_active)
+      .flatMap(r =>
+        (r.bins || [])
+          .filter(b => b.is_active)
+          .map(b => ({
+            id: String(b.id),
+            label: `${r.code} — ${r.name} / ${b.code} — ${b.name}`
+          }))
+      );
+  }, [racks]);
+
+  async function submitStock(event) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    setReceipt(null);
+
+    if (!product) {
+      setError("Please select a product.");
+      return;
+    }
+
+    if (!warehouseId) {
+      setError("Please select a warehouse.");
+      return;
+    }
+
+    const amount = Number(quantity);
+
+    if (!Number.isFinite(amount) || amount <= 0 || !/^\d{1,11}(\.\d{1,3})?$/.test(quantity.trim())) {
+      setError("Enter a valid positive quantity with up to 3 decimal places.");
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      const response = await fetch("/api/inventory/receive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: product.id,
+          warehouseId,
+          binId: binId || null,
+          quantity: quantity.trim(),
+          reference: reference.trim(),
+          notes: notes.trim(),
+          requestKey: crypto.randomUUID()
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to receive stock.");
+      }
+
+      setMessage(data.message || "Stock received successfully.");
+      setReceipt(data.receipt || data);
+      setQuantity("");
+      setReference("");
+      setNotes("");
+      setBinId("");
+      setProduct(null);
+      setSearch("");
+      setProducts([]);
+    } catch (err) {
+      setError(err.message || "Stock receipt failed.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return <main className="min-h-screen p-8">Loading Add Stock...</main>;
+  }
+
+  if (!canView || !canCreate || !canViewWarehouses) {
+    return (
+      <main className="min-h-screen bg-slate-50 p-8">
+        <h1 className="text-2xl font-bold text-slate-900">Access Denied</h1>
+        <p className="mt-2 text-slate-600">
+          Inventory view/create and warehouse view permissions are required.
+        </p>
+        <Link href="/dashboard" className="mt-5 inline-block text-blue-700 underline">
+          Back to Dashboard
+        </Link>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-100 p-4 sm:p-6">
+      <div className="mx-auto max-w-5xl">
+        <header className="mb-6 rounded-xl bg-white p-6 shadow-sm">
+          <Link href="/dashboard/warehouses" className="text-sm font-medium text-blue-700 hover:underline">
+              Back to Warehouse Management
+          </Link>
+          <h1 className="mt-3 text-2xl font-bold text-slate-900">Add Stock</h1>
+          <p className="mt-2 text-sm text-slate-500">
+            Receive additional quantities into a warehouse without overwriting existing stock.
+          </p>
+        </header>
+
+        {error && (
+          <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        {message && (
+          <div className="mb-5 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800">
+            {message}
+            {receipt && (
+              <pre className="mt-2 whitespace-pre-wrap text-xs">
+                {JSON.stringify(receipt, null, 2)}
+              </pre>
+            )}
+          </div>
+        )}
+
+        <form onSubmit={submitStock} className="space-y-6">
+          <section className="rounded-xl bg-white p-6 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold text-slate-900">1. Select Product</h2>
+
+            {product ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 p-4">
+                <div>
+                  <p className="font-semibold text-slate-900">{product.name}</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    SKU: {product.sku} {product.brand ? `| ${product.brand}` : ""}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Current total stock: {Number(product.total_on_hand || 0).toLocaleString()}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProduct(null)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+                >
+                  Change Product
+                </button>
+              </div>
+            ) : (
+              <>
+                <label className="mb-2 block text-sm font-medium text-slate-700">
+                  Search by SKU, product name or brand
+                </label>
+                <input
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  placeholder="Enter at least 2 characters..."
+                  className="w-full rounded-lg border border-slate-300 px-4 py-3 outline-none focus:border-blue-500"
+                />
+
+                {searching && <p className="mt-3 text-sm text-slate-500">Searching products...</p>}
+
+                {products.length > 0 && (
+                  <div className="mt-3 max-h-72 overflow-y-auto rounded-lg border border-slate-200">
+                    {products.map(item => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setProduct(item);
+                          setSearch("");
+                          setProducts([]);
+                          setError("");
+                        }}
+                        className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-slate-100 p-4 text-left last:border-0 hover:bg-slate-50"
+                      >
+                        <span>
+                          <span className="block font-semibold text-slate-900">{item.name}</span>
+                          <span className="text-xs text-slate-500">
+                            {item.sku} {item.brand ? `| ${item.brand}` : ""}
+                          </span>
+                        </span>
+                        <span className="text-sm text-slate-600">
+                          Stock: {Number(item.total_on_hand || 0).toLocaleString()}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {!searching && search.trim().length >= 2 && products.length === 0 && (
+                  <p className="mt-3 text-sm text-slate-500">No active products found.</p>
+                )}
+              </>
+            )}
+          </section>
+
+          <section className="rounded-xl bg-white p-6 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold text-slate-900">2. Stock Destination</h2>
+
+            <label className="mb-2 block text-sm font-medium text-slate-700">Warehouse *</label>
+            <select
+              value={warehouseId}
+              onChange={e => setWarehouseId(e.target.value)}
+              required
+              className="mb-5 w-full rounded-lg border border-slate-300 bg-white px-4 py-3"
+            >
+              <option value="">Select warehouse</option>
+              {warehouses.map(w => (
+                <option key={w.id} value={w.id}>{w.name} ({w.code})</option>
+              ))}
+            </select>
+
+            <label className="mb-2 block text-sm font-medium text-slate-700">
+              Rack / Bin (optional)
+            </label>
+            <select
+              value={binId}
+              onChange={e => setBinId(e.target.value)}
+              disabled={!warehouseId || availableBins.length === 0}
+              className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 disabled:bg-slate-100"
+            >
+              <option value="">Unallocated — warehouse stock only</option>
+              {availableBins.map(bin => (
+                <option key={bin.id} value={bin.id}>{bin.label}</option>
+              ))}
+            </select>
+            <p className="mt-2 text-xs text-slate-500">
+              If no bin is selected, the quantity remains unallocated within the warehouse.
+            </p>
+          </section>
+
+          <section className="rounded-xl bg-white p-6 shadow-sm">
+            <h2 className="mb-4 text-lg font-semibold text-slate-900">3. Receipt Details</h2>
+
+            <label className="mb-2 block text-sm font-medium text-slate-700">Quantity to Add *</label>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={quantity}
+              onChange={e => setQuantity(e.target.value)}
+              required
+              placeholder="Enter quantity"
+              className="mb-5 w-full rounded-lg border border-slate-300 px-4 py-3"
+            />
+
+            <label className="mb-2 block text-sm font-medium text-slate-700">Reference (optional)</label>
+            <input
+              value={reference}
+              onChange={e => setReference(e.target.value)}
+              maxLength={150}
+              placeholder="Purchase order, invoice or delivery reference"
+              className="mb-5 w-full rounded-lg border border-slate-300 px-4 py-3"
+            />
+
+            <label className="mb-2 block text-sm font-medium text-slate-700">Notes (optional)</label>
+            <textarea
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+              maxLength={5000}
+              rows={3}
+              placeholder="Additional receipt information"
+              className="w-full rounded-lg border border-slate-300 px-4 py-3"
+            />
+          </section>
+
+          <div className="flex flex-wrap justify-end gap-3">
+            <Link
+              href="/dashboard/warehouses"
+              className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700"
+            >
+              Cancel
+            </Link>
+            <button
+              type="submit"
+              disabled={saving || !product || !warehouseId || !quantity}
+              className="rounded-lg bg-blue-700 px-6 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving ? "Receiving Stock..." : "Confirm Add Stock"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </main>
+  );
+}

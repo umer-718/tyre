@@ -1,0 +1,513 @@
+﻿"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+
+const emptyForm = {
+  name: "",
+  code: "",
+  address: "",
+};
+
+export default function WarehousesPage() {
+  const [warehouses, setWarehouses] = useState([]);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [canCreate, setCanCreate] = useState(false);
+  const [canUpdate, setCanUpdate] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const loadWarehouses = useCallback(async () => {
+    setError("");
+
+    try {
+      const response = await fetch("/api/warehouses", {
+        cache: "no-store",
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to load warehouses.");
+      }
+
+      setWarehouses(data.warehouses || []);
+    } catch (err) {
+      setError(err.message || "Unable to load warehouses.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function initialize() {
+      try {
+        const [warehouseResponse, permissionResponse] = await Promise.all([
+          fetch("/api/warehouses", { cache: "no-store" }),
+          fetch("/api/permissions/current", { cache: "no-store" }),
+        ]);
+
+        const [warehouseData, permissionData] = await Promise.all([
+          warehouseResponse.json(),
+          permissionResponse.json(),
+        ]);
+
+        if (cancelled) return;
+
+        if (!warehouseResponse.ok || !warehouseData.success) {
+          throw new Error(
+            warehouseData.message || "Unable to load warehouses."
+          );
+        }
+
+        setWarehouses(warehouseData.warehouses || []);
+
+        const permissions = permissionData.permissions || [];
+
+        setCanCreate(
+          permissions.some(
+            (item) =>
+              item.module_key === "warehouses" && item.action === "create"
+          )
+        );
+
+        setCanUpdate(
+          permissions.some(
+            (item) =>
+              item.module_key === "warehouses" && item.action === "update"
+          )
+        );
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Unable to initialize warehouse management.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    initialize();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const filteredWarehouses = useMemo(() => {
+    const term = search.trim().toLowerCase();
+
+    return warehouses.filter((warehouse) => {
+      const matchesSearch =
+        !term ||
+        warehouse.name.toLowerCase().includes(term) ||
+        warehouse.code.toLowerCase().includes(term) ||
+        (warehouse.address || "").toLowerCase().includes(term);
+
+      const matchesStatus =
+        statusFilter === "ALL" ||
+        (statusFilter === "ACTIVE" && warehouse.is_active) ||
+        (statusFilter === "INACTIVE" && !warehouse.is_active);
+
+      return matchesSearch && matchesStatus;
+    });
+  }, [warehouses, search, statusFilter]);
+
+  const activeCount = warehouses.filter((item) => item.is_active).length;
+  const inactiveCount = warehouses.length - activeCount;
+
+  function updateField(event) {
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: value }));
+  }
+
+  function startEdit(warehouse) {
+    setEditingId(String(warehouse.id));
+    setForm({
+      name: warehouse.name,
+      code: warehouse.code,
+      address: warehouse.address || "",
+    });
+    setError("");
+    setMessage("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function resetForm() {
+    setForm(emptyForm);
+    setEditingId(null);
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const editing = Boolean(editingId);
+
+      const response = await fetch(
+        editing ? `/api/warehouses/${editingId}` : "/api/warehouses",
+        {
+          method: editing ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(form),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to save warehouse.");
+      }
+
+      setMessage(data.message || "Warehouse saved successfully.");
+      resetForm();
+      await loadWarehouses();
+    } catch (err) {
+      setError(err.message || "Unable to save warehouse.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleStatus(warehouse) {
+    const nextStatus = !warehouse.is_active;
+    const action = nextStatus ? "activate" : "deactivate";
+
+    if (!window.confirm(`Are you sure you want to ${action} ${warehouse.name}?`)) {
+      return;
+    }
+
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch(`/api/warehouses/${warehouse.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_active: nextStatus }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || `Unable to ${action} warehouse.`);
+      }
+
+      setMessage(data.message || `Warehouse ${action}d successfully.`);
+      await loadWarehouses();
+    } catch (err) {
+      setError(err.message || `Unable to ${action} warehouse.`);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-100 p-4 sm:p-6">
+      <div className="mx-auto max-w-7xl">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-white p-5 shadow-sm">
+          <div>
+            <Link
+              href="/dashboard"
+              className="text-sm font-medium text-blue-700 hover:underline"
+            >
+                Back to Dashboard
+            </Link>
+
+            <h1 className="mt-3 text-2xl font-bold text-slate-900">
+              Warehouse Management
+            </h1>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Manage warehouse locations and their availability.
+            </p>
+          </div>
+
+          <span className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">
+            {warehouses.length} Total Warehouses
+          </span>
+        </header>
+
+        {error && (
+          <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        {message && (
+          <div className="mb-5 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-700">
+            {message}
+          </div>
+        )}
+
+        <section className="mb-6 grid gap-4 sm:grid-cols-3">
+          <div className="rounded-xl bg-white p-5 shadow-sm">
+            <p className="text-sm text-slate-500">Total Warehouses</p>
+            <p className="mt-2 text-3xl font-bold text-slate-900">
+              {warehouses.length}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-white p-5 shadow-sm">
+            <p className="text-sm text-slate-500">Active Warehouses</p>
+            <p className="mt-2 text-3xl font-bold text-green-700">
+              {activeCount}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-white p-5 shadow-sm">
+            <p className="text-sm text-slate-500">Inactive Warehouses</p>
+            <p className="mt-2 text-3xl font-bold text-slate-500">
+              {inactiveCount}
+            </p>
+          </div>
+        </section>
+
+        {(canCreate || editingId) && (
+          <section className="mb-6 rounded-xl bg-white p-6 shadow-sm">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {editingId ? "Edit Warehouse" : "Create New Warehouse"}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Enter the warehouse information below.
+                </p>
+              </div>
+
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel Editing
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleSubmit}>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Warehouse Name *
+                  </label>
+                  <input
+                    name="name"
+                    value={form.name}
+                    onChange={updateField}
+                    required
+                    maxLength={150}
+                    placeholder="e.g. Main Warehouse"
+                    className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Warehouse Code *
+                  </label>
+                  <input
+                    name="code"
+                    value={form.code}
+                    onChange={updateField}
+                    required
+                    maxLength={30}
+                    placeholder="e.g. WH-001"
+                    className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm uppercase outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Address
+                  </label>
+                  <textarea
+                    name="address"
+                    value={form.address}
+                    onChange={updateField}
+                    rows={3}
+                    placeholder="Enter warehouse address"
+                    className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-wrap gap-3">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg bg-blue-700 px-6 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {saving
+                    ? "Saving..."
+                    : editingId
+                      ? "Update Warehouse"
+                      : "Create Warehouse"}
+                </button>
+
+                {!editingId && (
+                  <button
+                    type="button"
+                    onClick={() => setForm(emptyForm)}
+                    className="rounded-lg border border-slate-300 px-6 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </form>
+          </section>
+        )}
+
+        <section className="rounded-xl bg-white p-5 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Warehouse Directory
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Search and manage available warehouse locations.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={loadWarehouses}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Refresh
+            </button>
+          </div>
+
+          <div className="mb-5 grid gap-3 sm:grid-cols-2">
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search name, code or address..."
+              className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500"
+            />
+
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
+            >
+              <option value="ALL">All Warehouses</option>
+              <option value="ACTIVE">Active Only</option>
+              <option value="INACTIVE">Inactive Only</option>
+            </select>
+          </div>
+
+          {loading ? (
+            <div className="py-12 text-center text-sm text-slate-500">
+              Loading warehouses...
+            </div>
+          ) : filteredWarehouses.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-300 py-12 text-center">
+              <h3 className="font-semibold text-slate-700">
+                No warehouses found
+              </h3>
+              <p className="mt-2 text-sm text-slate-500">
+                Create a warehouse or change your search filters.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[700px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <th className="px-4 py-3 font-semibold">Warehouse</th>
+                    <th className="px-4 py-3 font-semibold">Code</th>
+                    <th className="px-4 py-3 font-semibold">Address</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
+                    {(canUpdate || canCreate) && (
+                      <th className="px-4 py-3 text-right font-semibold">
+                        Actions
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {filteredWarehouses.map((warehouse) => (
+                    <tr
+                      key={warehouse.id}
+                      className="border-b border-slate-100 last:border-0 hover:bg-slate-50"
+                    >
+                      <td className="px-4 py-4 font-semibold text-slate-900">
+                        {warehouse.name}
+                      </td>
+
+                      <td className="px-4 py-4 font-mono text-slate-600">
+                        {warehouse.code}
+                      </td>
+
+                      <td className="max-w-xs px-4 py-4 text-slate-600">
+                        {warehouse.address || "—"}
+                      </td>
+
+                      <td className="px-4 py-4">
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                            warehouse.is_active
+                              ? "bg-green-100 text-green-700"
+                              : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {warehouse.is_active ? "ACTIVE" : "INACTIVE"}
+                        </span>
+                      </td>
+
+                      {(canUpdate || canCreate) && (
+                        <td className="px-4 py-4">
+                          <div className="flex justify-end gap-2">
+                            {canUpdate && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => startEdit(warehouse)}
+                                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                >
+                                  Edit
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => toggleStatus(warehouse)}
+                                  className={`rounded-md px-3 py-2 text-xs font-semibold ${
+                                    warehouse.is_active
+                                      ? "bg-red-50 text-red-700 hover:bg-red-100"
+                                      : "bg-green-50 text-green-700 hover:bg-green-100"
+                                  }`}
+                                >
+                                  {warehouse.is_active ? "Deactivate" : "Activate"}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <p className="mt-4 text-xs text-slate-500">
+            Showing {filteredWarehouses.length} of {warehouses.length} warehouses.
+          </p>
+        </section>
+      </div>
+    </main>
+  );
+}

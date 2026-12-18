@@ -1,0 +1,102 @@
+﻿import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+export async function GET(request) {
+  const auth = await requirePermission("inventory", "view");
+  if (auth.response) return auth.response;
+
+  const user = auth.user;
+  const { searchParams } = new URL(request.url);
+
+  const status = String(searchParams.get("status") || "").toUpperCase();
+  const search = String(searchParams.get("search") || "").trim();
+
+  if (status && !["PENDING", "APPROVED", "REJECTED"].includes(status)) {
+    return NextResponse.json({ error: "Invalid transfer status." }, { status: 400 });
+  }
+
+  try {
+    const params = [];
+    let where = `
+      WHERE (
+        UPPER(?) = 'ADMIN'
+        OR (
+          EXISTS (
+            SELECT 1 FROM user_warehouse_access ua
+            WHERE ua.user_id = ?
+              AND ua.warehouse_id = wt.source_warehouse_id
+              AND ua.is_active = 1
+          )
+          AND EXISTS (
+            SELECT 1 FROM user_warehouse_access ua
+            WHERE ua.user_id = ?
+              AND ua.warehouse_id = wt.destination_warehouse_id
+              AND ua.is_active = 1
+          )
+        )
+      )
+    `;
+
+    params.push(user.role || "", user.id, user.id);
+
+    if (status) {
+      where += " AND wt.status = ?";
+      params.push(status);
+    }
+
+    if (search) {
+      where += ` AND (
+        wt.transfer_code LIKE ?
+        OR p.sku LIKE ?
+        OR p.name LIKE ?
+      )`;
+      const term = `%${search}%`;
+      params.push(term, term, term);
+    }
+
+    const result = await pool.query(
+      `SELECT
+         wt.id,
+         wt.transfer_reference,
+         wt.transfer_code,
+         wt.product_id,
+         p.sku,
+         p.name AS product_name,
+         wt.source_warehouse_id,
+         sw.name AS source_warehouse,
+         wt.destination_warehouse_id,
+         dw.name AS destination_warehouse,
+         wt.quantity,
+         wt.status,
+         wt.notes,
+         wt.review_notes,
+         wt.requested_by,
+         requester.full_name AS requested_by_name,
+         wt.reviewed_by,
+         reviewer.full_name AS reviewed_by_name,
+         wt.requested_at,
+         wt.reviewed_at
+       FROM warehouse_transfers wt
+       INNER JOIN inventory_products p ON p.id = wt.product_id
+       INNER JOIN warehouses sw ON sw.id = wt.source_warehouse_id
+       INNER JOIN warehouses dw ON dw.id = wt.destination_warehouse_id
+       LEFT JOIN users requester ON requester.id = wt.requested_by
+       LEFT JOIN users reviewer ON reviewer.id = wt.reviewed_by
+       ${where}
+       ORDER BY wt.requested_at DESC, wt.id DESC`,
+      params
+    );
+
+    return NextResponse.json({
+      transfers: result.rows || [],
+      total: result.rows?.length || 0
+    });
+  } catch (error) {
+    console.error("Warehouse transfer history error:", error);
+    return NextResponse.json(
+      { error: "Failed to load warehouse transfers." },
+      { status: 500 }
+    );
+  }
+}

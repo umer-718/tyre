@@ -1,0 +1,5120 @@
+
+
+========== FILE: src/lib/permissions.js ==========
+
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+
+export async function getUserPermissions(userId) {
+  const result = await pool.query(
+    `SELECT
+       m.module_key,
+       m.name AS module_name,
+       p.action
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     JOIN permissions p ON 1 = 1
+     JOIN modules m ON m.id = p.module_id
+     LEFT JOIN role_permissions rp
+       ON rp.role_id = u.role_id
+       AND rp.permission_id = p.id
+     WHERE u.id = $1
+       AND u.status = 'ACTIVE'
+       AND (UPPER(r.name) = 'ADMIN' OR rp.permission_id IS NOT NULL)
+     ORDER BY m.module_key, p.action`,
+    [userId]
+  );
+
+  return result.rows;
+}
+
+export async function hasPermission(userId, moduleKey, action) {
+  const result = await pool.query(
+    `SELECT (
+       EXISTS (
+         SELECT 1
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE u.id = $1
+           AND u.status = 'ACTIVE'
+           AND UPPER(r.name) = 'ADMIN'
+       )
+       OR EXISTS (
+         SELECT 1
+         FROM users u
+         JOIN role_permissions rp ON rp.role_id = u.role_id
+         JOIN permissions p ON p.id = rp.permission_id
+         JOIN modules m ON m.id = p.module_id
+         WHERE u.id = $1
+           AND u.status = 'ACTIVE'
+           AND m.module_key = $2
+           AND p.action = $3
+       )
+     ) AS allowed`,
+    [userId, moduleKey, action]
+  );
+
+  return Boolean(Number(result.rows[0]?.allowed));
+}
+
+export async function requirePermission(moduleKey, action) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, message: "Authentication required." },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const allowed = await hasPermission(user.id, moduleKey, action);
+
+  if (!allowed) {
+    return {
+      user,
+      response: NextResponse.json(
+        {
+          success: false,
+          message: "You do not have permission to perform this action.",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { user, response: null };
+}
+
+
+
+========== FILE: src/lib/auth.js ==========
+
+import { cookies } from "next/headers";
+import { jwtVerify } from "jose";
+import { createHash } from "crypto";
+import pool from "@/lib/db";
+
+const COOKIE_NAME = "tyre_session";
+
+function hashToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function getCurrentUser() {
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(COOKIE_NAME)?.value;
+
+    if (!token || !process.env.AUTH_SECRET) {
+      return null;
+    }
+
+    const secret = new TextEncoder().encode(process.env.AUTH_SECRET);
+
+    const { payload } = await jwtVerify(token, secret);
+
+    if (!payload.sub) {
+      return null;
+    }
+
+    const tokenHash = hashToken(token);
+
+    const result = await pool.query(
+      `SELECT
+        u.id,
+        u.full_name,
+        u.email,
+        u.phone,
+        u.status,
+        r.name AS role
+       FROM user_sessions s
+       JOIN users u ON u.id = s.user_id
+       JOIN roles r ON r.id = u.role_id
+       WHERE s.token_hash = $1
+         AND s.user_id = $2
+         AND s.revoked_at IS NULL
+         AND s.expires_at > NOW()
+         AND u.status = 'ACTIVE'
+       LIMIT 1`,
+      [tokenHash, payload.sub]
+    );
+
+    if (!result.rowCount) {
+      return null;
+    }
+
+    return result.rows[0];
+  } catch {
+    return null;
+  }
+}
+
+
+========== FILE: src/app/api/roles/route.js ==========
+
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+async function requireAdmin(action = "view") {
+  const access = await requirePermission("settings", action);
+
+  if (access.response) {
+    return {
+      error:
+        access.response.status === 401
+          ? "Authentication required."
+          : "You do not have permission to perform this action.",
+      status: access.response.status,
+    };
+  }
+
+  if (access.user.role !== "ADMIN") {
+    return { error: "Administrator access required.", status: 403 };
+  }
+
+  return { user: access.user };
+}
+function validRoleName(name) {
+  return (
+    typeof name === "string" &&
+    /^[A-Z][A-Z0-9_]{1,49}$/.test(name)
+  );
+}
+
+export async function GET() {
+  try {
+    const access = await requireAdmin("view");
+
+    if (access.error) {
+      return NextResponse.json(
+        { success: false, message: access.error },
+        { status: access.status }
+      );
+    }
+
+    const [rolesResult, modulesResult, permissionsResult, assignmentsResult] =
+      await Promise.all([
+        pool.query(
+          `SELECT id, name, description, is_system, created_at
+           FROM roles
+           ORDER BY
+             CASE WHEN name = 'ADMIN' THEN 0
+                  WHEN name = 'MANAGER' THEN 1
+                  WHEN name = 'EMPLOYEE' THEN 2
+                  ELSE 3 END,
+             name`
+        ),
+        pool.query(
+          `SELECT id, module_key, name, description
+           FROM modules
+           ORDER BY id`
+        ),
+        pool.query(
+          `SELECT p.id, p.module_id, p.action, p.description,
+                  m.module_key, m.name AS module_name
+           FROM permissions p
+           JOIN modules m ON m.id = p.module_id
+           ORDER BY m.id, p.id`
+        ),
+        pool.query(
+          `SELECT role_id, permission_id
+           FROM role_permissions
+           ORDER BY role_id, permission_id`
+        ),
+      ]);
+
+    const rolePermissions = {};
+
+    for (const assignment of assignmentsResult.rows) {
+      const roleId = String(assignment.role_id);
+
+      if (!rolePermissions[roleId]) {
+        rolePermissions[roleId] = [];
+      }
+
+      rolePermissions[roleId].push(assignment.permission_id);
+    }
+
+    const allPermissionIds = permissionsResult.rows.map(
+      (permission) => permission.id
+    );
+
+    const roles = rolesResult.rows.map((role) => ({
+      ...role,
+      permissions:
+        String(role.name).toUpperCase() === "ADMIN"
+          ? allPermissionIds
+          : rolePermissions[String(role.id)] || [],
+    }));
+
+    return NextResponse.json({
+      success: true,
+      roles,
+      modules: modulesResult.rows,
+      permissions: permissionsResult.rows,
+    });
+  } catch (error) {
+    console.error("Get roles error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to retrieve roles." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  const access = await requireAdmin("manage");
+
+  if (access.error) {
+    return NextResponse.json(
+      { success: false, message: access.error },
+      { status: access.status }
+    );
+  }
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const name = String(body.name || "").trim().toUpperCase();
+    const description = String(body.description || "").trim();
+
+    if (!validRoleName(name)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Role name must be 2-50 characters, start with a letter, and contain only letters, numbers, or underscores.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (["ADMIN", "MANAGER", "EMPLOYEE"].includes(name)) {
+      return NextResponse.json(
+        { success: false, message: "This system role already exists." },
+        { status: 409 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const insertResult = await client.query(
+      `INSERT INTO roles (name, description, is_system)
+       VALUES ($1, $2, FALSE)`,
+      [name, description || null]
+    );
+
+    const roleResult = await client.query(
+      `SELECT id, name, description, is_system, created_at
+       FROM roles
+       WHERE id = $1`,
+      [insertResult.insertId]
+    );
+
+    const role = roleResult.rows[0];
+
+    await client.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'ROLE_CREATED', 'roles', $2, $3)`,
+      [
+        access.user.id,
+        String(role.id),
+        JSON.stringify({ name: role.name }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json(
+      { success: true, message: "Role created successfully.", role },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "A role with this name already exists." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Create role error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to create role." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+export async function PATCH(request) {
+  const access = await requireAdmin("manage");
+
+  if (access.error) {
+    return NextResponse.json(
+      { success: false, message: access.error },
+      { status: access.status }
+    );
+  }
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const roleId = Number(body.roleId);
+
+    if (!Number.isSafeInteger(roleId) || roleId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "A valid role ID is required." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      body.permissions !== undefined &&
+      (!Array.isArray(body.permissions) ||
+        body.permissions.some(
+          (id) => !Number.isSafeInteger(Number(id)) || Number(id) <= 0
+        ))
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Invalid permissions list." },
+        { status: 400 }
+      );
+    }
+
+    const permissionIds =
+      body.permissions === undefined
+        ? undefined
+        : [...new Set(body.permissions.map(Number))];
+
+    const name =
+      body.name === undefined
+        ? undefined
+        : String(body.name).trim().toUpperCase();
+
+    const description =
+      body.description === undefined
+        ? undefined
+        : String(body.description).trim();
+
+    if (name !== undefined && !validRoleName(name)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid role name." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const roleResult = await client.query(
+      `SELECT id, name, description, is_system
+       FROM roles
+       WHERE id = $1
+       FOR UPDATE`,
+      [roleId]
+    );
+
+    if (!roleResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Role not found." },
+        { status: 404 }
+      );
+    }
+
+    const role = roleResult.rows[0];
+
+    if (role.is_system && name !== undefined && name !== role.name) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "System role names cannot be changed." },
+        { status: 403 }
+      );
+    }
+
+    if (role.name === "ADMIN" && permissionIds !== undefined) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Admin permissions are protected." },
+        { status: 403 }
+      );
+    }
+
+    if (name !== undefined || description !== undefined) {
+      await client.query(
+        `UPDATE roles
+         SET name = COALESCE($2, name),
+             description = COALESCE($3, description)
+         WHERE id = $1`,
+        [roleId, name ?? null, description ?? null]
+      );
+    }
+
+    if (permissionIds !== undefined) {
+      const permissionPlaceholders = permissionIds.map(() => "?").join(", ");
+
+      const validPermissions = permissionIds.length
+        ? await client.query(
+            `SELECT id
+             FROM permissions
+             WHERE id IN (${permissionPlaceholders})`,
+            permissionIds
+          )
+        : { rows: [], rowCount: 0 };
+
+      if (validPermissions.rowCount !== permissionIds.length) {
+        await client.query("ROLLBACK");
+
+        return NextResponse.json(
+          { success: false, message: "One or more permissions do not exist." },
+          { status: 400 }
+        );
+      }
+
+      await client.query(
+        "DELETE FROM role_permissions WHERE role_id = $1",
+        [roleId]
+      );
+
+      if (permissionIds.length > 0) {
+        const permissionInsertPlaceholders = permissionIds
+          .map(() => "(?, ?)")
+          .join(", ");
+
+        const permissionValues = permissionIds.flatMap(
+          (permissionId) => [roleId, permissionId]
+        );
+
+        await client.query(
+          `INSERT INTO role_permissions (role_id, permission_id)
+           VALUES ${permissionInsertPlaceholders}`,
+          permissionValues
+        );
+      }
+    }
+
+    await client.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'ROLE_UPDATED', 'roles', $2, $3)`,
+      [
+        access.user.id,
+        String(roleId),
+        JSON.stringify({
+          role: role.name,
+          name: name ?? role.name,
+          permissions_updated: permissionIds !== undefined,
+          permission_count: permissionIds?.length,
+        }),
+      ]
+    );
+
+    const updated = await client.query(
+      `SELECT id, name, description, is_system
+       FROM roles
+       WHERE id = $1`,
+      [roleId]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: "Role updated successfully.",
+      role: updated.rows[0],
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "A role with this name already exists." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Update role error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to update role." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+export async function DELETE(request) {
+  const access = await requireAdmin("manage");
+
+  if (access.error) {
+    return NextResponse.json(
+      { success: false, message: access.error },
+      { status: access.status }
+    );
+  }
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const roleId = Number(body.roleId);
+
+    if (!Number.isSafeInteger(roleId) || roleId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "A valid role ID is required." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const roleResult = await client.query(
+      `SELECT id, name, is_system
+       FROM roles
+       WHERE id = $1
+       FOR UPDATE`,
+      [roleId]
+    );
+
+    if (!roleResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Role not found." },
+        { status: 404 }
+      );
+    }
+
+    const role = roleResult.rows[0];
+
+    if (role.is_system) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "System roles cannot be deleted." },
+        { status: 403 }
+      );
+    }
+
+    const employeeResult = await client.query(
+      `SELECT id
+       FROM roles
+       WHERE UPPER(name) = 'EMPLOYEE'
+         AND is_system = TRUE
+       LIMIT 1`
+    );
+
+    if (!employeeResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "The built-in EMPLOYEE role was not found. No changes were made." },
+        { status: 409 }
+      );
+    }
+
+    const employeeRoleId = employeeResult.rows[0].id;
+
+    const firstAdminResult = await client.query(
+      `SELECT COUNT(*) AS total
+       FROM users
+       WHERE is_first_admin = TRUE
+         AND (role_id = $1 OR requested_role_id = $1)`,
+      [roleId]
+    );
+
+    if (Number(firstAdminResult.rows[0].total) > 0) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "The role is linked to the first administrator and cannot be deleted." },
+        { status: 403 }
+      );
+    }
+
+    const reassignmentResult = await client.query(
+      `UPDATE users
+       SET role_id = CASE
+             WHEN role_id = $1 THEN $2
+             ELSE role_id
+           END,
+           requested_role_id = CASE
+             WHEN requested_role_id = $1 THEN NULL
+             ELSE requested_role_id
+           END,
+           updated_at = NOW()
+       WHERE role_id = $1 OR requested_role_id = $1`,
+      [roleId, employeeRoleId]
+    );
+
+    await client.query(
+      "DELETE FROM role_permissions WHERE role_id = $1",
+      [roleId]
+    );
+
+    await client.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'CUSTOM_ROLE_ACCOUNTS_REASSIGNED', 'roles', $2, $3)`,
+      [
+        access.user.id,
+        String(roleId),
+        JSON.stringify({
+          deleted_role: role.name,
+          fallback_role: "EMPLOYEE",
+          affected_accounts: reassignmentResult.rowCount,
+        }),
+      ]
+    );
+
+    await client.query("DELETE FROM roles WHERE id = $1", [roleId]);
+
+    await client.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'ROLE_DELETED', 'roles', $2, $3)`,
+      [
+        access.user.id,
+        String(roleId),
+        JSON.stringify({ name: role.name }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: "Role deleted successfully.",
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("Delete role error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to delete role." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+========== FILE: src/app/api/permissions/current/route.js ==========
+
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { getUserPermissions } from "@/lib/permissions";
+
+export async function GET() {
+  try {
+    const user = await getCurrentUser();
+
+    if (!user) {
+      return NextResponse.json(
+        { success: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const permissions = await getUserPermissions(user.id);
+
+    return NextResponse.json({
+      success: true,
+      user: {
+        id: user.id,
+        name: user.full_name,
+        email: user.email,
+        role: user.role,
+      },
+      permissions,
+    });
+  } catch (error) {
+    console.error("Current permissions error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to load permissions." },
+      { status: 500 }
+    );
+  }
+}
+
+
+
+========== FILE: src/app/api/users/route.js ==========
+
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+export async function GET() {
+  try {
+    const access = await requirePermission("users", "view");
+
+    if (access.response) return access.response;
+
+    const result = await pool.query(
+      `SELECT
+         u.id,
+         u.full_name,
+         u.email,
+         u.phone,
+         u.employee_code,
+         u.status,
+         u.is_first_admin,
+         u.created_at,
+         u.last_login_at,
+         r.name AS role,
+         requested_role.name AS requested_role
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       LEFT JOIN roles requested_role ON requested_role.id = u.requested_role_id
+       ORDER BY
+         CASE WHEN u.status = 'PENDING' THEN 0 ELSE 1 END,
+         u.created_at DESC`
+    );
+
+    return NextResponse.json({
+      success: true,
+      users: result.rows,
+    });
+  } catch (error) {
+    console.error("Get users error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to retrieve users." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  const access = await requirePermission("users", "approve");
+
+  if (access.response) return access.response;
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const userId = Number(body.userId);
+    const decision = String(body.decision || "").toUpperCase();
+
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "A valid user ID is required." },
+        { status: 400 }
+      );
+    }
+
+    if (!["APPROVE", "REJECT"].includes(decision)) {
+      return NextResponse.json(
+        { success: false, message: "Decision must be APPROVE or REJECT." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const pendingResult = await client.query(
+      `SELECT
+         id,
+         full_name,
+         email,
+         role_id,
+         requested_role_id
+       FROM users
+       WHERE id = $1
+         AND status = 'PENDING'
+       FOR UPDATE`,
+      [userId]
+    );
+
+    if (!pendingResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Pending registration not found." },
+        { status: 404 }
+      );
+    }
+
+    const pendingUser = pendingResult.rows[0];
+
+    if (decision === "APPROVE") {
+      if (!pendingUser.requested_role_id) {
+        await client.query("ROLLBACK");
+
+        return NextResponse.json(
+          { success: false, message: "The requested role is missing." },
+          { status: 400 }
+        );
+      }
+
+      const roleResult = await client.query(
+        "SELECT id, name FROM roles WHERE id = $1",
+        [pendingUser.requested_role_id]
+      );
+
+      if (!roleResult.rowCount) {
+        await client.query("ROLLBACK");
+
+        return NextResponse.json(
+          { success: false, message: "The requested role no longer exists." },
+          { status: 400 }
+        );
+      }
+
+      await client.query(
+        `UPDATE users
+         SET role_id = requested_role_id,
+             status = 'ACTIVE',
+             approved_by = $2,
+             approved_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [userId, access.user.id]
+      );
+    } else {
+      await client.query(
+        `UPDATE users
+         SET status = 'REJECTED',
+             updated_at = NOW()
+         WHERE id = $1`,
+        [userId]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_logs (
+         user_id,
+         action,
+         entity_type,
+         entity_id,
+         details
+       )
+       VALUES ($1, $2, 'users', $3, $4)`,
+      [
+        access.user.id,
+        decision === "APPROVE" ? "USER_REGISTRATION_APPROVED" : "USER_REGISTRATION_REJECTED",
+        String(userId),
+        JSON.stringify({
+          target_user: pendingUser.email,
+          requested_role_id: pendingUser.requested_role_id,
+          decision,
+        }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message:
+        decision === "APPROVE"
+          ? "Registration approved successfully."
+          : "Registration rejected successfully.",
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("User decision error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to process this registration." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+========== FILE: src/app/dashboard/roles/page.js ==========
+
+
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+
+const inputClass =
+  "w-full min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 placeholder:text-slate-400 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400";
+
+const primaryButton =
+  "inline-flex items-center justify-center rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50";
+
+const secondaryButton =
+  "inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50";
+
+function StatCard({ title, value, description, accent = "blue" }) {
+  const accents = {
+    blue: "bg-blue-50 text-blue-700",
+    emerald: "bg-emerald-50 text-emerald-700",
+    violet: "bg-violet-50 text-violet-700",
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-slate-500">{title}</p>
+          <p className="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">
+            {value}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">{description}</p>
+        </div>
+
+        <div
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ${accents[accent]}`}
+        >
+          {accent === "blue" ? "R" : accent === "emerald" ? "M" : "P"}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Alert({ type = "success", children, onDismiss }) {
+  const styles =
+    type === "error"
+      ? "border-rose-200 bg-rose-50 text-rose-700"
+      : "border-blue-200 bg-blue-50 text-blue-800";
+
+  return (
+    <div
+      className={`mb-5 flex items-start justify-between gap-4 rounded-xl border px-4 py-3.5 text-sm ${styles}`}
+      role="status"
+    >
+      <p className="min-w-0 break-words font-medium">{children}</p>
+
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="shrink-0 rounded-lg px-2 py-1 font-bold opacity-60 transition hover:bg-black/5 hover:opacity-100"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+function PermissionCheckbox({ permission, checked, disabled, onChange }) {
+  return (
+    <label
+      className={`flex min-w-0 w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2.5 text-sm transition ${
+        checked
+          ? "border-blue-200 bg-blue-50/70 text-blue-800"
+          : "border-slate-100 bg-white text-slate-600 hover:border-slate-200 hover:bg-slate-50"
+      } ${disabled ? "cursor-not-allowed opacity-70" : ""}`}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+        className="h-4 w-4 shrink-0 rounded border-slate-300 accent-blue-700"
+      />
+
+      <span className="min-w-0 break-words font-medium capitalize">
+        {permission.action}
+      </span>
+    </label>
+  );
+}
+
+export default function RolesPage() {
+  const [roles, setRoles] = useState([]);
+  const [modules, setModules] = useState([]);
+  const [permissions, setPermissions] = useState([]);
+
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [selectedPermissions, setSelectedPermissions] = useState([]);
+
+  const [roleName, setRoleName] = useState("");
+  const [description, setDescription] = useState("");
+
+  const [newRoleName, setNewRoleName] = useState("");
+  const [newRoleDescription, setNewRoleDescription] = useState("");
+
+  const [roleSearch, setRoleSearch] = useState("");
+  const [roleDropdownOpen, setRoleDropdownOpen] = useState(false);
+  const roleDropdownRef = useRef(null);
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const selectedRole = roles.find(
+    (role) => String(role.id) === String(selectedRoleId)
+  );
+
+  const isAdminRole = selectedRole?.name === "ADMIN";
+
+  const filteredRoles = useMemo(() => {
+    const search = roleSearch.trim().toLowerCase();
+
+    if (!search) return roles;
+
+    return roles.filter((role) =>
+      String(role.name || "").toLowerCase().includes(search)
+    );
+  }, [roles, roleSearch]);
+
+  const matchingRoleExists = useMemo(
+    () =>
+      roles.some(
+        (role) =>
+          String(role.name || "").trim().toLowerCase() ===
+          roleSearch.trim().toLowerCase()
+      ),
+    [roles, roleSearch]
+  );
+
+  const selectRole = useCallback((role) => {
+    if (!role) return;
+
+    setSelectedRoleId(String(role.id));
+    setSelectedPermissions(
+      (role.permissions || []).map((id) => String(id))
+    );
+    setRoleName(role.name || "");
+    setDescription(role.description || "");
+
+    setRoleSearch("");
+    setRoleDropdownOpen(false);
+    setError("");
+    setMessage("");
+  }, []);
+
+  const loadRoles = useCallback(
+    async (preferredId) => {
+      setError("");
+
+      try {
+        const response = await fetch("/api/roles", {
+          cache: "no-store",
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Unable to load roles.");
+        }
+
+        const nextRoles = data.roles || [];
+
+        setRoles(nextRoles);
+        setModules(data.modules || []);
+        setPermissions(data.permissions || []);
+
+        if (nextRoles.length) {
+          const roleToSelect =
+            nextRoles.find(
+              (role) =>
+                String(role.id) ===
+                String(preferredId || selectedRoleId)
+            ) || nextRoles[0];
+
+          selectRole(roleToSelect);
+        } else {
+          setSelectedRoleId("");
+          setSelectedPermissions([]);
+          setRoleName("");
+          setDescription("");
+        }
+      } catch (err) {
+        setError(err.message || "Unable to load roles.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [selectedRoleId, selectRole]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchInitialRoles() {
+      try {
+        const response = await fetch("/api/roles", {
+          cache: "no-store",
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Unable to load roles.");
+        }
+
+        if (cancelled) return;
+
+        const nextRoles = data.roles || [];
+
+        setRoles(nextRoles);
+        setModules(data.modules || []);
+        setPermissions(data.permissions || []);
+
+        if (nextRoles.length) {
+          selectRole(nextRoles[0]);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Unable to load roles.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    fetchInitialRoles();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectRole]);
+
+  useEffect(() => {
+    if (!roleDropdownOpen) return;
+
+    function handleOutsideClick(event) {
+      if (
+        roleDropdownRef.current &&
+        !roleDropdownRef.current.contains(event.target)
+      ) {
+        setRoleDropdownOpen(false);
+        setRoleSearch("");
+      }
+    }
+
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        setRoleDropdownOpen(false);
+        setRoleSearch("");
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [roleDropdownOpen]);
+
+  const groupedPermissions = useMemo(() => {
+    return modules.map((module) => ({
+      ...module,
+      permissions: permissions.filter(
+        (permission) =>
+          String(permission.module_id) === String(module.id)
+      ),
+    }));
+  }, [modules, permissions]);
+
+  const totalSelected = selectedPermissions.length;
+
+  const selectedPercentage =
+    permissions.length > 0
+      ? Math.round((totalSelected / permissions.length) * 100)
+      : 0;
+
+  function togglePermission(permissionId) {
+    const id = String(permissionId);
+
+    setSelectedPermissions((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id]
+    );
+  }
+
+  function toggleModule(modulePermissions) {
+    const ids = modulePermissions.map((permission) =>
+      String(permission.id)
+    );
+
+    const allSelected =
+      ids.length > 0 &&
+      ids.every((id) => selectedPermissions.includes(id));
+
+    setSelectedPermissions((current) =>
+      allSelected
+        ? current.filter((id) => !ids.includes(id))
+        : [...new Set([...current, ...ids])]
+    );
+  }
+
+  async function createRoleRequest(name, roleDescription = "") {
+    const cleanName = String(name || "").trim().toUpperCase();
+
+    if (!cleanName) {
+      throw new Error("Please enter a role name.");
+    }
+
+    if (!/^[A-Z0-9_]+$/.test(cleanName)) {
+      throw new Error(
+        "Use uppercase letters, numbers, and underscores only."
+      );
+    }
+
+    const existingRole = roles.find(
+      (role) =>
+        String(role.name || "").trim().toLowerCase() ===
+        cleanName.toLowerCase()
+    );
+
+    if (existingRole) {
+      selectRole(existingRole);
+      setMessage("This role already exists. The saved role has been selected.");
+      return;
+    }
+
+    const response = await fetch("/api/roles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: cleanName,
+        description: roleDescription,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || "Unable to create role.");
+    }
+
+    setNewRoleName("");
+    setNewRoleDescription("");
+    setRoleSearch("");
+
+    await loadRoles(String(data.role.id));
+
+    setMessage(data.message || "Role created successfully.");
+  }
+
+  async function createRole(event) {
+    event.preventDefault();
+
+    if (saving) return;
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await createRoleRequest(newRoleName, newRoleDescription);
+    } catch (err) {
+      setError(err.message || "Unable to create role.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function createRoleFromDropdown() {
+    if (saving || !roleSearch.trim()) return;
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await createRoleRequest(roleSearch);
+    } catch (err) {
+      setError(err.message || "Unable to create role.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveRole() {
+    if (!selectedRole) return;
+
+    if (isAdminRole) {
+      setError("Admin role permissions are protected.");
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/roles", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roleId: selectedRole.id,
+          name: roleName,
+          description,
+          permissions: selectedPermissions.map(Number),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to save role.");
+      }
+
+      setMessage(data.message || "Role updated successfully.");
+      await loadRoles(selectedRole.id);
+    } catch (err) {
+      setError(err.message || "Unable to save role.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteRole() {
+    if (!selectedRole || selectedRole.is_system || saving) return;
+
+    const confirmed = window.confirm(
+      `Delete the custom role "${selectedRole.name}"?`
+    );
+
+    if (!confirmed) return;
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/roles", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roleId: selectedRole.id }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to delete role.");
+      }
+
+      setMessage(data.message || "Role deleted successfully.");
+      await loadRoles();
+    } catch (err) {
+      setError(err.message || "Unable to delete role.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const totalPermissions = permissions.length;
+
+  return (
+    <main className="min-h-screen overflow-x-hidden bg-slate-50 px-3 py-5 text-slate-800 sm:px-6 sm:py-7 lg:px-8">
+      <div className="mx-auto w-full max-w-7xl min-w-0">
+
+        {/* PAGE HEADER */}
+        <header className="mb-7 overflow-hidden rounded-2xl bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 shadow-lg shadow-slate-900/10">
+          <div className="px-5 py-7 sm:px-8 sm:py-8">
+            <Link href="/dashboard" className={primaryButton}>
+              Back to Dashboard
+            </Link>
+
+            <div className="mt-7 flex min-w-0 flex-col justify-between gap-5 lg:flex-row lg:items-end">
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-200">
+                  Administration
+                </p>
+
+                <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                  Role Management
+                </h1>
+
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
+                  Manage employee roles and control access to different ERP
+                  modules, features, and actions.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white">
+                  {roles.length} Roles
+                </span>
+
+                <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white">
+                  {modules.length} Modules
+                </span>
+
+                <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white">
+                  {totalPermissions} Permissions
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-white/10 bg-black/10 px-5 py-3 sm:px-8">
+            <p className="text-xs text-slate-300">
+              Access control / Role configuration
+            </p>
+          </div>
+        </header>
+
+        {/* NOTIFICATIONS */}
+        {message && (
+          <Alert type="success" onDismiss={() => setMessage("")}>
+            {message}
+          </Alert>
+        )}
+
+        {error && (
+          <Alert type="error" onDismiss={() => setError("")}>
+            {error}
+          </Alert>
+        )}
+
+        {/* STATISTICS */}
+        <div className="mb-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <StatCard
+            title="Total Roles"
+            value={roles.length}
+            description="System and custom roles"
+            accent="blue"
+          />
+
+          <StatCard
+            title="ERP Modules"
+            value={modules.length}
+            description="Available areas of the system"
+            accent="emerald"
+          />
+
+          <StatCard
+            title="Available Permissions"
+            value={totalPermissions}
+            description="Access actions across all modules"
+            accent="violet"
+          />
+        </div>
+
+        {/* CREATE ROLE */}
+        <section className="mb-7 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-5 sm:px-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                  New configuration
+                </p>
+
+                <h2 className="mt-1 text-lg font-bold text-slate-900">
+                  Create Custom Role
+                </h2>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Add a role for a specific employee responsibility.
+                </p>
+              </div>
+
+              <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
+                Custom role
+              </span>
+            </div>
+          </div>
+
+          <form
+            onSubmit={createRole}
+            className="grid min-w-0 gap-4 p-5 sm:p-7 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] md:items-end"
+          >
+            <div className="min-w-0">
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
+                Role Name
+              </label>
+
+              <input
+                value={newRoleName}
+                onChange={(event) =>
+                  setNewRoleName(event.target.value.toUpperCase())
+                }
+                placeholder="e.g. ACCOUNTANT"
+                required
+                maxLength={50}
+                className={inputClass}
+              />
+            </div>
+
+            <div className="min-w-0">
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
+                Description
+              </label>
+
+              <input
+                value={newRoleDescription}
+                onChange={(event) =>
+                  setNewRoleDescription(event.target.value)
+                }
+                placeholder="Describe this role's responsibilities"
+                className={inputClass}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving || loading}
+              className={primaryButton}
+            >
+              {saving ? "Please wait..." : "Create Role"}
+            </button>
+
+            <p className="text-xs leading-5 text-slate-400 md:col-span-3">
+              Use uppercase letters, numbers, and underscores. New roles
+              start with no permissions. You can assign permissions after
+              creating the role.
+            </p>
+          </form>
+        </section>
+
+        {/* ROLE CONFIGURATION */}
+        {loading ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
+            <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-slate-200 border-t-blue-700" />
+
+            <p className="mt-4 text-sm font-medium text-slate-600">
+              Loading role configuration...
+            </p>
+
+            <p className="mt-1 text-xs text-slate-400">
+              Please wait while your roles and permissions are retrieved.
+            </p>
+          </div>
+        ) : roles.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+            <h2 className="text-lg font-bold text-slate-900">
+              No roles found
+            </h2>
+
+            <p className="mt-2 text-sm text-slate-500">
+              Create a custom role above to begin configuring access.
+            </p>
+          </div>
+        ) : (
+          <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
+
+            {/* ROLE DROPDOWN */}
+            <aside className="min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-5">
+                <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                  Access configuration
+                </p>
+
+                <h2 className="mt-1 text-lg font-bold text-slate-900">
+                  Select Role
+                </h2>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Select an existing role or add a new one.
+                </p>
+              </div>
+
+              <div className="p-4">
+                <div ref={roleDropdownRef} className="relative">
+                  <label className="mb-2 block text-sm font-semibold text-slate-700">
+                    Role
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleDropdownOpen((current) => !current);
+                      setRoleSearch("");
+                    }}
+                    aria-expanded={roleDropdownOpen}
+                    className={`${inputClass} flex items-center justify-between gap-3 text-left`}
+                  >
+                    <span className="min-w-0 truncate">
+                      {selectedRole?.name || "Select a role"}
+                    </span>
+
+                    <span className="shrink-0 text-xs font-semibold text-slate-500">
+                      {roleDropdownOpen ? "Close" : "Search"}
+                    </span>
+                  </button>
+
+                  {roleDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-full z-[100] mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                      <div className="border-b border-slate-100 p-3">
+                        <input
+                          autoFocus
+                          type="search"
+                          value={roleSearch}
+                          onChange={(event) =>
+                            setRoleSearch(event.target.value)
+                          }
+                          placeholder="Search or enter a role name..."
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none placeholder:text-slate-400 focus:border-slate-400 focus:ring-2 focus:ring-slate-200"
+                        />
+
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-500">
+                            {filteredRoles.length} saved roles
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRoleDropdownOpen(false);
+                              setRoleSearch("");
+                            }}
+                            className="rounded-md px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="max-h-64 overflow-y-auto p-2">
+                        {filteredRoles.length > 0 ? (
+                          filteredRoles.map((role) => {
+                            const isSelected =
+                              String(role.id) === String(selectedRoleId);
+
+                            return (
+                              <button
+                                key={role.id}
+                                type="button"
+                                onClick={() => selectRole(role)}
+                                className={`block w-full rounded-lg px-3 py-3 text-left transition ${
+                                  isSelected
+                                    ? "bg-blue-50 text-blue-800"
+                                    : "text-slate-700 hover:bg-slate-50"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="break-words text-sm font-semibold">
+                                    {role.name}
+                                  </span>
+
+                                  {isSelected && (
+                                    <span className="shrink-0 rounded-full bg-blue-100 px-2 py-1 text-[10px] font-bold text-blue-700">
+                                      Selected
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                  <span className="text-xs text-slate-400">
+                                    {role.is_system
+                                      ? "System role"
+                                      : "Custom role"}
+                                  </span>
+
+                                  <span className="text-xs text-slate-400">
+                                    {(role.permissions || []).length} permissions
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <p className="px-3 py-5 text-center text-sm text-slate-500">
+                            No saved roles match your search.
+                          </p>
+                        )}
+                      </div>
+
+                      {roleSearch.trim() && !matchingRoleExists && (
+                        <div className="border-t border-slate-100 bg-slate-50 p-3">
+                          <p className="mb-2 break-words text-xs text-slate-600">
+                            Create new role:{" "}
+                            <span className="font-bold text-slate-900">
+                              {roleSearch.trim().toUpperCase()}
+                            </span>
+                          </p>
+
+                          <button
+                            type="button"
+                            onClick={createRoleFromDropdown}
+                            disabled={saving}
+                            className={`${primaryButton} w-full`}
+                          >
+                            {saving ? "Creating..." : "Add New Role"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {selectedRole && (
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Selected role
+                    </p>
+
+                    <p className="mt-2 break-words font-bold text-slate-900">
+                      {selectedRole.name}
+                    </p>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-1 text-[10px] font-semibold ${
+                          selectedRole.is_system
+                            ? "bg-slate-200 text-slate-700"
+                            : "bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {selectedRole.is_system
+                          ? "System role"
+                          : "Custom role"}
+                      </span>
+
+                      <span className="text-xs text-slate-500">
+                        {selectedPermissions.length} permissions
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-4 border-t border-slate-100 pt-4">
+                  <p className="text-xs leading-5 text-slate-500">
+                    Saved roles are loaded from your database. You can
+                    search existing roles or type a new role name and add
+                    it directly from this dropdown.
+                  </p>
+                </div>
+              </div>
+            </aside>
+
+            {/* ROLE DETAILS */}
+            <section className="min-w-0 w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {selectedRole && (
+                <>
+                  {/* ROLE HEADER */}
+                  <div className="min-w-0 border-b border-slate-100 bg-slate-50/70 px-5 py-5 sm:px-7">
+                    <div className="flex min-w-0 flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                      <div className="min-w-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <h2 className="break-words text-xl font-extrabold text-slate-900">
+                            {selectedRole.name}
+                          </h2>
+
+                          <span
+                            className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                              selectedRole.is_system
+                                ? "bg-slate-200 text-slate-700"
+                                : "bg-emerald-50 text-emerald-700"
+                            }`}
+                          >
+                            {selectedRole.is_system
+                              ? "System Role"
+                              : "Custom Role"}
+                          </span>
+                        </div>
+
+                        <p className="mt-1 text-sm text-slate-500">
+                          Configure the information and access rights for
+                          this role.
+                        </p>
+                      </div>
+
+                      <div className="shrink-0 rounded-xl border border-blue-100 bg-white px-4 py-3 shadow-sm">
+                        <p className="text-xs font-medium text-slate-500">
+                          Selected permissions
+                        </p>
+
+                        <p className="mt-1 text-xl font-extrabold text-blue-700">
+                          {isAdminRole
+                            ? "Protected"
+                            : `${totalSelected} / ${totalPermissions}`}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 p-5 sm:p-7">
+
+                    {/* BASIC INFORMATION */}
+                    <div className="min-w-0">
+                      <div className="mb-4">
+                        <h3 className="font-bold text-slate-900">
+                          Basic Information
+                        </h3>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          Update the role name and its description.
+                        </p>
+                      </div>
+
+                      <div className="grid min-w-0 gap-4 md:grid-cols-2">
+                        <div className="min-w-0">
+                          <label className="mb-2 block text-sm font-semibold text-slate-700">
+                            Role Name
+                          </label>
+
+                          <input
+                            value={roleName}
+                            disabled={selectedRole.is_system}
+                            onChange={(event) =>
+                              setRoleName(event.target.value.toUpperCase())
+                            }
+                            className={inputClass}
+                          />
+
+                          {selectedRole.is_system && (
+                            <p className="mt-1.5 text-xs text-slate-400">
+                              System role names cannot be changed here.
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <label className="mb-2 block text-sm font-semibold text-slate-700">
+                            Description
+                          </label>
+
+                          <input
+                            value={description}
+                            onChange={(event) =>
+                              setDescription(event.target.value)
+                            }
+                            disabled={selectedRole.is_system}
+                            placeholder="Enter role description"
+                            className={inputClass}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* PERMISSIONS */}
+                    <div className="mt-8 min-w-0 border-t border-slate-100 pt-7">
+                      <div className="mb-5 flex min-w-0 flex-col justify-between gap-3 sm:flex-row sm:items-end">
+                        <div className="min-w-0">
+                          <h3 className="text-lg font-bold text-slate-900">
+                            Module Permissions
+                          </h3>
+
+                          <p className="mt-1 text-sm text-slate-500">
+                            Choose which modules and actions this role
+                            can access.
+                          </p>
+                        </div>
+
+                        {isAdminRole ? (
+                          <span className="self-start rounded-full border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700 sm:shrink-0">
+                            Protected system permissions
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-slate-500 sm:shrink-0">
+                            {selectedPercentage}% selected
+                          </span>
+                        )}
+                      </div>
+
+                      {!isAdminRole && (
+                        <div className="mb-6 min-w-0">
+                          <div className="mb-2 flex items-center justify-between gap-3 text-xs font-semibold">
+                            <span className="text-slate-500">
+                              Overall permission coverage
+                            </span>
+
+                            <span className="shrink-0 text-blue-700">
+                              {selectedPercentage}%
+                            </span>
+                          </div>
+
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                              style={{
+                                width: `${selectedPercentage}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {groupedPermissions.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
+                          <p className="font-semibold text-slate-700">
+                            No permission modules available
+                          </p>
+
+                          <p className="mt-1 text-sm text-slate-500">
+                            There are currently no modules to configure.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+                          {groupedPermissions.map((module) => {
+                            const moduleIds = module.permissions.map(
+                              (item) => String(item.id)
+                            );
+
+                            const selectedCount = moduleIds.filter(
+                              (id) => selectedPermissions.includes(id)
+                            ).length;
+
+                            const allSelected =
+                              moduleIds.length > 0 &&
+                              selectedCount === moduleIds.length;
+
+                            const modulePercentage =
+                              moduleIds.length > 0
+                                ? Math.round(
+                                    (selectedCount / moduleIds.length) * 100
+                                  )
+                                : 0;
+
+                            return (
+                              <div
+                                key={module.id}
+                                className="flex min-w-0 w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:border-blue-200 hover:shadow-sm"
+                              >
+                                <div className="min-w-0 border-b border-slate-100 bg-slate-50/70 px-4 py-4">
+                                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                                    <div className="min-w-0 flex-1">
+                                      <h4 className="break-words font-bold text-slate-800">
+                                        {module.name}
+                                      </h4>
+
+                                      <p className="mt-1 break-words text-xs text-slate-500">
+                                        {selectedCount} of {moduleIds.length}{" "}
+                                        permissions enabled
+                                      </p>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isAdminRole ||
+                                        moduleIds.length === 0
+                                      }
+                                      onClick={() =>
+                                        toggleModule(module.permissions)
+                                      }
+                                      className="shrink-0 rounded-lg border border-blue-100 bg-white px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                      {allSelected
+                                        ? "Clear all"
+                                        : "Select all"}
+                                    </button>
+                                  </div>
+
+                                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                    <div
+                                      className="h-full rounded-full bg-blue-600 transition-all"
+                                      style={{
+                                        width: `${modulePercentage}%`,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="grid min-w-0 w-full grid-cols-1 gap-2 p-3 sm:grid-cols-2">
+                                  {module.permissions.map((permission) => (
+                                    <PermissionCheckbox
+                                      key={permission.id}
+                                      permission={permission}
+                                      checked={selectedPermissions.includes(
+                                        String(permission.id)
+                                      )}
+                                      disabled={isAdminRole}
+                                      onChange={() =>
+                                        togglePermission(permission.id)
+                                      }
+                                    />
+                                  ))}
+
+                                  {module.permissions.length === 0 && (
+                                    <p className="col-span-full min-w-0 break-words py-3 text-center text-xs text-slate-400">
+                                      No permissions configured for this
+                                      module.
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* ACTIONS */}
+                    <div className="mt-8 flex min-w-0 flex-col-reverse justify-between gap-3 border-t border-slate-100 pt-6 sm:flex-row sm:items-center">
+                      <div className="min-w-0">
+                        {!selectedRole.is_system && (
+                          <button
+                            type="button"
+                            onClick={deleteRole}
+                            disabled={saving}
+                            className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Delete Role
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={saveRole}
+                        disabled={saving || isAdminRole}
+                        className={`${primaryButton} w-full sm:w-auto`}
+                      >
+                        {saving
+                          ? "Saving Changes..."
+                          : "Save Role & Permissions"}
+                      </button>
+                    </div>
+
+                    {isAdminRole && (
+                      <p className="mt-3 break-words rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+                        The ADMIN role is protected. Its permissions cannot
+                        be changed from this page.
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* FOOTER */}
+        <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
+          <p className="text-xs text-slate-400">
+            Tyre ERP · Role and permission management
+          </p>
+
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center justify-center rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"
+          >
+            Return to Dashboard
+          </Link>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+
+
+========== FILE: src/app/dashboard/users/page.js ==========
+
+
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+
+function formatDate(value) {
+  if (!value) return "Date unavailable";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Date unavailable";
+  }
+
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+function getStatusClass(status) {
+  switch (status) {
+    case "ACTIVE":
+      return "border-green-200 bg-green-50 text-green-700";
+    case "PENDING":
+      return "border-amber-200 bg-amber-50 text-amber-700";
+    case "REJECTED":
+      return "border-red-200 bg-red-50 text-red-700";
+    default:
+      return "border-slate-200 bg-slate-100 text-slate-600";
+  }
+}
+
+function SummaryCard({ title, value, description, accent }) {
+  const accentClasses = {
+    blue: "bg-blue-50 text-blue-700",
+    amber: "bg-amber-50 text-amber-700",
+    green: "bg-green-50 text-green-700",
+    red: "bg-red-50 text-red-700",
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-medium text-slate-500">{title}</p>
+          <p className="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">
+            {value}
+          </p>
+          <p className="mt-2 text-xs text-slate-400">{description}</p>
+        </div>
+
+        <div
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ${accentClasses[accent]}`}
+        >
+          {value}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className="space-y-3 p-6">
+      {Array.from({ length: 5 }).map((_, index) => (
+        <div
+          key={index}
+          className="flex animate-pulse items-center gap-4 rounded-xl border border-slate-100 p-4"
+        >
+          <div className="h-11 w-11 rounded-full bg-slate-200" />
+          <div className="flex-1 space-y-2">
+            <div className="h-3 w-1/3 rounded bg-slate-200" />
+            <div className="h-3 w-1/2 rounded bg-slate-100" />
+          </div>
+          <div className="h-7 w-20 rounded-full bg-slate-100" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function UserManagementPage() {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [processingId, setProcessingId] = useState(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+
+  const searchDropdownRef = useRef(null);
+
+  const loadUsers = useCallback(async () => {
+    setError("");
+
+    try {
+      const response = await fetch("/api/users", {
+        cache: "no-store",
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to load users.");
+      }
+
+      setUsers(data.users || []);
+    } catch (err) {
+      setError(err.message || "Unable to load users.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchInitialUsers() {
+      try {
+        const response = await fetch("/api/users", {
+          cache: "no-store",
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Unable to load users.");
+        }
+
+        if (!cancelled) {
+          setUsers(data.users || []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Unable to load users.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    fetchInitialUsers();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Close searchable dropdown when clicking outside.
+  useEffect(() => {
+    function handleOutsideClick(event) {
+      if (
+        searchDropdownRef.current &&
+        !searchDropdownRef.current.contains(event.target)
+      ) {
+        setDropdownOpen(false);
+      }
+    }
+
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        setDropdownOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, []);
+
+  async function handleDecision(userId, decision) {
+    const action = decision === "APPROVE" ? "approve" : "reject";
+
+    const confirmed = window.confirm(
+      `Are you sure you want to ${action} this registration?`
+    );
+
+    if (!confirmed) return;
+
+    setProcessingId(userId);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/users", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ userId, decision }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.message || "Unable to process registration."
+        );
+      }
+
+      setMessage(
+        data.message || `Registration ${action}d successfully.`
+      );
+
+      await loadUsers();
+    } catch (err) {
+      setError(err.message || "Unable to process registration.");
+    } finally {
+      setProcessingId(null);
+    }
+  }
+
+  const pendingCount = users.filter(
+    (user) => user.status === "PENDING"
+  ).length;
+
+  const activeCount = users.filter(
+    (user) => user.status === "ACTIVE"
+  ).length;
+
+  const rejectedCount = users.filter(
+    (user) => user.status === "REJECTED"
+  ).length;
+
+  const filteredUsers = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    return users.filter((user) => {
+      const matchesSearch =
+        !query ||
+        [
+          user.full_name,
+          user.email,
+          user.phone,
+          user.role,
+          user.requested_role,
+        ].some((value) =>
+          String(value || "").toLowerCase().includes(query)
+        );
+
+      const matchesStatus =
+        statusFilter === "ALL" || user.status === statusFilter;
+
+      return matchesSearch && matchesStatus;
+    });
+  }, [users, search, statusFilter]);
+
+  // Saved users displayed inside the searchable dropdown.
+  const dropdownUsers = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    return users.filter((user) => {
+      if (!query) return true;
+
+      return [
+        user.full_name,
+        user.email,
+        user.phone,
+        user.role,
+        user.requested_role,
+      ].some((value) =>
+        String(value || "").toLowerCase().includes(query)
+      );
+    });
+  }, [users, search]);
+
+  function selectUser(user) {
+    const userName = user.full_name || user.email || "";
+
+    setSearch(userName);
+    setDropdownOpen(false);
+    setStatusFilter("ALL");
+  }
+
+  function clearSearch() {
+    setSearch("");
+    setDropdownOpen(false);
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 sm:px-6 sm:py-8 lg:px-8">
+      <div className="mx-auto max-w-7xl">
+
+        {/* Page Header */}
+        <div className="mb-7">
+          <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 px-6 py-8 shadow-xl sm:px-9 sm:py-10">
+
+            <div className="mb-7">
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center rounded-xl border border-blue-500 bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:border-blue-700 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-400/30"
+              >
+                Back to Dashboard
+              </Link>
+            </div>
+
+            <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
+              <div className="max-w-2xl">
+                <span className="inline-flex rounded-full border border-blue-400/30 bg-blue-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-widest text-blue-300">
+                  Administration
+                </span>
+
+                <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                  User Management
+                </h1>
+
+                <p className="mt-3 text-sm leading-7 text-slate-300 sm:text-base">
+                  Manage registered accounts, review registration
+                  requests, and control user account approvals from
+                  one central dashboard.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={loadUsers}
+                disabled={loading}
+                className="shrink-0 rounded-xl border border-white/20 bg-white/10 px-6 py-3 text-sm font-bold text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {loading ? "Refreshing..." : "Refresh Users"}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Summary Cards */}
+        <div className="mb-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <SummaryCard
+            title="Total Users"
+            value={users.length}
+            description="All registered accounts"
+            accent="blue"
+          />
+
+          <SummaryCard
+            title="Pending Requests"
+            value={pendingCount}
+            description="Waiting for approval"
+            accent="amber"
+          />
+
+          <SummaryCard
+            title="Active Users"
+            value={activeCount}
+            description="Approved accounts"
+            accent="green"
+          />
+
+          <SummaryCard
+            title="Rejected Users"
+            value={rejectedCount}
+            description="Rejected registrations"
+            accent="red"
+          />
+        </div>
+
+        {/* Alerts */}
+        {message && (
+          <div
+            role="status"
+            className="mb-5 flex items-start justify-between gap-3 rounded-2xl border border-green-200 bg-green-50 px-5 py-4"
+          >
+            <div>
+              <p className="text-sm font-bold text-green-800">
+                Operation successful
+              </p>
+              <p className="mt-1 text-sm text-green-700">{message}</p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMessage("")}
+              className="text-sm font-bold text-green-700 hover:text-green-900"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-5 flex items-start justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-4"
+          >
+            <div>
+              <p className="text-sm font-bold text-red-800">
+                Something went wrong
+              </p>
+              <p className="mt-1 text-sm text-red-700">{error}</p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setError("")}
+              className="text-sm font-bold text-red-700 hover:text-red-900"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Main Content */}
+        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+
+          {/* Table Header */}
+          <div className="border-b border-slate-200 px-5 py-6 sm:px-7">
+            <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+              <div>
+                <h2 className="text-xl font-bold tracking-tight text-slate-900">
+                  Registered Accounts
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  View and manage all user registrations.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-3 sm:flex-row">
+
+                {/* Searchable Saved Users Dropdown */}
+                <div
+                  ref={searchDropdownRef}
+                  className="relative min-w-0 sm:w-80"
+                >
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setDropdownOpen(true);
+                    }}
+                    onFocus={() => setDropdownOpen(true)}
+                    onClick={() => setDropdownOpen(true)}
+                    placeholder="Search or select a saved user..."
+                    autoComplete="off"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-slate-400 focus:ring-4 focus:ring-slate-100"
+                  />
+
+                  {dropdownOpen && (
+                    <div className="absolute left-0 top-full z-50 mt-2 max-h-80 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+
+                      <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
+                        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Saved Users
+                        </p>
+
+                        <span className="text-xs font-semibold text-slate-500">
+                          {dropdownUsers.length} found
+                        </span>
+                      </div>
+
+                      <div className="max-h-64 overflow-y-auto p-2">
+                        {loading ? (
+                          <p className="px-3 py-5 text-center text-sm text-slate-500">
+                            Loading saved users...
+                          </p>
+                        ) : dropdownUsers.length === 0 ? (
+                          <div className="px-3 py-6 text-center">
+                            <p className="text-sm font-semibold text-slate-700">
+                              No matching users found
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              Try another name, email, phone, or role.
+                            </p>
+                          </div>
+                        ) : (
+                          dropdownUsers.map((user) => {
+                            const initials = (user.full_name || "U")
+                              .trim()
+                              .split(/\s+/)
+                              .slice(0, 2)
+                              .map((part) => part[0])
+                              .join("")
+                              .toUpperCase();
+
+                            return (
+                              <button
+                                key={user.id}
+                                type="button"
+                                onClick={() => selectUser(user)}
+                                className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+                              >
+                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700">
+                                  {initials}
+                                </span>
+
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm font-bold text-slate-800">
+                                    {user.full_name || "Unnamed User"}
+                                  </span>
+
+                                  <span className="mt-0.5 block truncate text-xs text-slate-500">
+                                    {user.email || "No email"}
+                                  </span>
+
+                                  <span className="mt-1 block text-xs text-slate-400">
+                                    {user.role || "No role"} · {user.status || "UNKNOWN"}
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="border-t border-slate-100 bg-slate-50 px-4 py-2.5">
+                        <p className="text-xs text-slate-500">
+                          Select a saved user or type to search manually.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Status Filter */}
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-700 outline-none transition focus:border-slate-400 focus:ring-4 focus:ring-slate-100"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="ACTIVE">Active</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-slate-500">
+                Showing{" "}
+                <span className="font-bold text-slate-800">
+                  {filteredUsers.length}
+                </span>{" "}
+                of{" "}
+                <span className="font-bold text-slate-800">
+                  {users.length}
+                </span>{" "}
+                accounts
+              </p>
+
+              {(search || statusFilter !== "ALL") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("ALL");
+                    setDropdownOpen(false);
+                  }}
+                  className="text-sm font-semibold text-slate-600 transition hover:text-slate-900"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Table Content */}
+          {loading ? (
+            <LoadingState />
+          ) : filteredUsers.length === 0 ? (
+            <div className="px-6 py-16 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100 text-2xl font-bold text-slate-400">
+                0
+              </div>
+
+              <h3 className="mt-5 text-lg font-bold text-slate-900">
+                {users.length === 0
+                  ? "No registered users"
+                  : "No matching accounts"}
+              </h3>
+
+              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
+                {users.length === 0
+                  ? "There are currently no registered users in your system."
+                  : "Try changing your search term or status filter to find the account."}
+              </p>
+
+              {(search || statusFilter !== "ALL") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("ALL");
+                    setDropdownOpen(false);
+                  }}
+                  className="mt-5 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-blue-700"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1050px] text-left text-sm">
+                <thead className="bg-slate-50">
+                  <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <th className="px-6 py-4">User Information</th>
+                    <th className="px-6 py-4">Current Role</th>
+                    <th className="px-6 py-4">Requested Role</th>
+                    <th className="px-6 py-4">Account Status</th>
+                    <th className="px-6 py-4">Registration Date</th>
+                    <th className="px-6 py-4">Actions</th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-slate-100">
+                  {filteredUsers.map((user) => {
+                    const isProcessing = processingId === user.id;
+
+                    const initials = (user.full_name || "U")
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => part[0])
+                      .join("")
+                      .toUpperCase();
+
+                    return (
+                      <tr
+                        key={user.id}
+                        className="transition-colors hover:bg-slate-50"
+                      >
+                        <td className="px-6 py-5">
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-extrabold text-slate-700">
+                              {initials}
+                            </div>
+
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-bold text-slate-900">
+                                  {user.full_name || "Unnamed User"}
+                                </p>
+
+                                {user.is_first_admin && (
+                                  <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-700">
+                                    First Admin
+                                  </span>
+                                )}
+                              </div>
+
+                              <p className="mt-1 break-all text-sm text-slate-500">
+                                {user.email}
+                              </p>
+
+                              {user.phone && (
+                                <p className="mt-1 text-xs text-slate-400">
+                                  {user.phone}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="px-6 py-5">
+                          <span className="inline-flex rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                            {user.role || "Not assigned"}
+                          </span>
+                        </td>
+
+                        <td className="px-6 py-5">
+                          <span className="text-sm font-medium text-slate-700">
+                            {user.requested_role || "Not specified"}
+                          </span>
+                        </td>
+
+                        <td className="px-6 py-5">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-3 py-1.5 text-xs font-bold ${getStatusClass(
+                              user.status
+                            )}`}
+                          >
+                            {user.status || "UNKNOWN"}
+                          </span>
+                        </td>
+
+                        <td className="px-6 py-5 text-sm font-medium text-slate-500">
+                          {formatDate(user.created_at)}
+                        </td>
+
+                        <td className="px-6 py-5">
+                          {user.status === "PENDING" ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={() =>
+                                  handleDecision(user.id, "APPROVE")
+                                }
+                                className="rounded-lg bg-green-600 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {isProcessing ? "Processing..." : "Approve"}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={() =>
+                                  handleDecision(user.id, "REJECT")
+                                }
+                                className="rounded-lg bg-white px-3.5 py-2.5 text-xs font-bold text-red-600 ring-1 ring-inset ring-red-200 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-400">
+                              No pending action
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Footer */}
+          {!loading && users.length > 0 && (
+            <div className="flex flex-col justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:px-7">
+              <p>
+                Total registered accounts:{" "}
+                <span className="font-bold text-slate-700">
+                  {users.length}
+                </span>
+              </p>
+
+              <p>
+                Pending approvals:{" "}
+                <span className="font-bold text-amber-700">
+                  {pendingCount}
+                </span>
+              </p>
+            </div>
+          )}
+        </section>
+
+        <footer className="mt-7 border-t border-slate-200 py-5 text-center">
+          <p className="text-xs font-medium text-slate-400">
+            User Management System
+          </p>
+        </footer>
+      </div>
+    </main>
+  );
+}
+
+
+
+========== FILE: src/app/dashboard/DashboardShell.js ==========
+
+
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import LogoutButton from "./logout-button";
+
+function SidebarLink({ href, label, icon, active }) {
+  return (
+    <Link
+      href={href}
+      className={`group flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition-all duration-200 ${
+        active
+          ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
+          : "text-slate-300 hover:bg-white/10 hover:text-white"
+      }`}
+    >
+      <span
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
+          active
+            ? "bg-white/15 text-white"
+            : "bg-white/10 text-slate-300 group-hover:bg-white/15"
+        }`}
+      >
+        {icon}
+      </span>
+
+      <span className="min-w-0 flex-1">{label}</span>
+
+      {active && (
+        <span className="h-2 w-2 rounded-full bg-white" />
+      )}
+    </Link>
+  );
+}
+
+function SidebarSection({ title, children }) {
+  return (
+    <div>
+      <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
+        {title}
+      </p>
+
+      <div className="space-y-1">{children}</div>
+    </div>
+  );
+}
+
+export default function DashboardShell({
+  user,
+  navigation,
+  children,
+}) {
+  const pathname = usePathname();
+
+  const {
+    canViewDashboard,
+    canViewWarehouses,
+    canViewInventory,
+    canViewFitment,
+    canUpdateInventory,
+    canViewTransfers,
+    canViewStockReports,
+    isAdmin,
+  } = navigation;
+
+  // EXACT ROUTE MATCHING
+  // Only the currently selected module is highlighted.
+  const isActive = (href) => {
+    return pathname === href;
+  };
+
+  const pageTitle = (() => {
+    if (pathname.startsWith("/dashboard/inventory/adjustments")) {
+      return "Stock Adjustments";
+    }
+
+    if (pathname.startsWith("/dashboard/inventory")) {
+      return "Inventory Management";
+    }
+
+    if (pathname.startsWith("/dashboard/warehouse-transfers")) {
+      return "Warehouse Transfers";
+    }
+
+    if (pathname.startsWith("/dashboard/warehouse-stock-report")) {
+      return "Stock Reports";
+    }
+
+    if (pathname.startsWith("/dashboard/warehouse-locations")) {
+      return "Warehouse Locations";
+    }
+
+    if (pathname.startsWith("/dashboard/warehouses")) {
+      return "Warehouse Management";
+    }
+
+    if (pathname.startsWith("/dashboard/fitment")) {
+      return "Vehicle Fitment";
+    }
+
+    if (pathname.startsWith("/dashboard/roles")) {
+      return "Role Management";
+    }
+
+    if (pathname.startsWith("/dashboard/users")) {
+      return "User Management";
+    }
+
+    if (pathname.startsWith("/dashboard/user-warehouses")) {
+      return "User Assignments";
+    }
+
+    if (pathname.startsWith("/dashboard/audit-logs")) {
+      return "Audit Logs";
+    }
+
+    return "Dashboard";
+  })();
+
+  const initial =
+    user.full_name?.trim()?.charAt(0)?.toUpperCase() || "U";
+
+  return (
+    <div className="min-h-screen bg-[#f4f6fa] lg:flex">
+
+      {/* PERSISTENT SIDEBAR */}
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[270px] flex-col bg-[#111315] text-white lg:flex">
+
+        {/* BRAND */}
+        <div className="flex h-[82px] shrink-0 items-center gap-3 border-b border-white/10 px-6">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-lg font-black text-white shadow-lg shadow-blue-900/40">
+            T
+          </div>
+
+          <div>
+            <h1 className="text-lg font-bold tracking-wide">
+              TYRE ERP
+            </h1>
+
+            <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-slate-400">
+              Management System
+            </p>
+          </div>
+        </div>
+
+        {/* NAVIGATION */}
+        <nav className="sidebar-scrollbar flex-1 space-y-7 overflow-y-auto px-4 py-7">
+
+          <SidebarSection title="Main Menu">
+
+            {canViewDashboard && (
+              <SidebarLink
+                href="/dashboard"
+                label="Dashboard"
+                icon="DB"
+                active={isActive("/dashboard")}
+              />
+            )}
+
+            {canViewInventory && (
+              <SidebarLink
+                href="/dashboard/inventory"
+                label="Inventory Management"
+                icon="IN"
+                active={isActive("/dashboard/inventory")}
+              />
+            )}
+
+            {canUpdateInventory && (
+              <SidebarLink
+                href="/dashboard/inventory/adjustments"
+                label="Stock Adjustments"
+                icon="SA"
+                active={isActive("/dashboard/inventory/adjustments")}
+              />
+            )}
+
+            {canViewTransfers && (
+              <SidebarLink
+                href="/dashboard/warehouse-transfers"
+                label="Warehouse Transfers"
+                icon="TR"
+                active={isActive("/dashboard/warehouse-transfers")}
+              />
+            )}
+
+            {canViewStockReports && (
+              <SidebarLink
+                href="/dashboard/warehouse-stock-report"
+                label="Stock Reports"
+                icon="SR"
+                active={isActive("/dashboard/warehouse-stock-report")}
+              />
+            )}
+
+            {canViewFitment && (
+              <SidebarLink
+                href="/dashboard/fitment"
+                label="Vehicle Fitment"
+                icon="VF"
+                active={isActive("/dashboard/fitment")}
+              />
+            )}
+
+          </SidebarSection>
+
+          {/* WAREHOUSE */}
+          {canViewWarehouses && (
+            <SidebarSection title="Warehouse">
+
+              <SidebarLink
+                href="/dashboard/warehouses"
+                label="Warehouses"
+                icon="WH"
+                active={isActive("/dashboard/warehouses")}
+              />
+
+              <SidebarLink
+                href="/dashboard/warehouse-locations"
+                label="Racks & Bins"
+                icon="LO"
+                active={isActive("/dashboard/warehouse-locations")}
+              />
+
+            </SidebarSection>
+          )}
+
+          {/* ADMINISTRATION */}
+          {isAdmin && (
+            <SidebarSection title="Administration">
+
+              <SidebarLink
+                href="/dashboard/roles"
+                label="Role Management"
+                icon="RO"
+                active={isActive("/dashboard/roles")}
+              />
+
+              <SidebarLink
+                href="/dashboard/users"
+                label="User Management"
+                icon="US"
+                active={isActive("/dashboard/users")}
+              />
+
+              <SidebarLink
+                href="/dashboard/user-warehouses"
+                label="User Assignments"
+                icon="UA"
+                active={isActive("/dashboard/user-warehouses")}
+              />
+
+              <SidebarLink
+                href="/dashboard/audit-logs"
+                label="Audit Logs"
+                icon="AL"
+                active={isActive("/dashboard/audit-logs")}
+              />
+
+            </SidebarSection>
+          )}
+
+        </nav>
+
+        {/* USER FOOTER */}
+        <div className="shrink-0 border-t border-white/10 p-4">
+
+          <div className="mb-3 rounded-xl bg-white/5 p-3">
+            <p className="text-xs font-semibold text-white">
+              Signed in as
+            </p>
+
+            <p className="mt-1 truncate text-xs text-slate-400">
+              {user.full_name}
+            </p>
+
+            <p className="mt-1 text-[10px] font-medium uppercase tracking-wider text-blue-400">
+              {user.role}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 px-3 py-2 text-sm text-slate-300">
+            <span className="text-lg">↪</span>
+            <LogoutButton />
+          </div>
+
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT AREA */}
+      <section className="flex min-h-screen min-w-0 flex-1 flex-col lg:ml-[270px]">
+
+        {/* STICKY TOP HEADER */}
+        <header className="sticky top-0 z-30 flex min-h-[82px] items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 py-4 backdrop-blur-md sm:px-7">
+
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 sm:text-xl">
+              {pageTitle}
+            </h2>
+
+            <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
+              <Link
+                href="/dashboard"
+                className="transition hover:text-blue-600"
+              >
+                Home
+              </Link>
+
+              <span>›</span>
+
+              <span className="font-medium text-blue-600">
+                {pageTitle}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+
+            <div className="hidden text-right sm:block">
+              <p className="text-sm font-semibold text-slate-800">
+                {user.full_name}
+              </p>
+
+              <p className="text-xs text-slate-500">
+                {user.email}
+              </p>
+            </div>
+
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700 ring-2 ring-blue-50">
+              {initial}
+            </div>
+
+          </div>
+        </header>
+
+        {/* EVERY DASHBOARD PAGE RENDERS HERE */}
+        <div className="min-w-0 flex-1">
+          {children}
+        </div>
+
+      </section>
+
+      {/* MOBILE NAVIGATION */}
+      <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-slate-200 bg-white px-2 py-2 lg:hidden">
+
+        <div className="flex items-center justify-around gap-1">
+
+          {canViewDashboard && (
+            <Link
+              href="/dashboard"
+              className={`rounded-lg px-2 py-2 text-center text-[10px] font-semibold ${
+                isActive("/dashboard")
+                  ? "bg-blue-50 text-blue-700"
+                  : "text-slate-500"
+              }`}
+            >
+              <span className="block text-base">DB</span>
+              Dashboard
+            </Link>
+          )}
+
+          {canViewInventory && (
+            <Link
+              href="/dashboard/inventory"
+              className={`rounded-lg px-2 py-2 text-center text-[10px] font-semibold ${
+                isActive("/dashboard/inventory")
+                  ? "bg-blue-50 text-blue-700"
+                  : "text-slate-500"
+              }`}
+            >
+              <span className="block text-base">IN</span>
+              Inventory
+            </Link>
+          )}
+
+          {canViewWarehouses && (
+            <Link
+              href="/dashboard/warehouses"
+              className={`rounded-lg px-2 py-2 text-center text-[10px] font-semibold ${
+                isActive("/dashboard/warehouses")
+                  ? "bg-blue-50 text-blue-700"
+                  : "text-slate-500"
+              }`}
+            >
+              <span className="block text-base">WH</span>
+              Warehouses
+            </Link>
+          )}
+
+          <Link
+            href="/dashboard"
+            className="rounded-lg px-2 py-2 text-center text-[10px] font-semibold text-slate-500"
+          >
+            <span className="block text-base">☰</span>
+            Modules
+          </Link>
+
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+
+
+========== FILE: src/app/dashboard/layout.js ==========
+
+
+import { redirect } from "next/navigation";
+import { getCurrentUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
+import DashboardShell from "./DashboardShell";
+
+export const instant = false;
+
+export default async function DashboardLayout({ children }) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    redirect("/login");
+  }
+
+  const isAdmin = user.role === "ADMIN";
+
+  const [
+    canViewDashboard,
+    canViewWarehouses,
+    canViewInventory,
+    canViewFitment,
+    canUpdateInventory,
+    canViewTransfers,
+    canViewStockReports,
+  ] = await Promise.all([
+    hasPermission(user.id, "dashboard", "view"),
+    hasPermission(user.id, "warehouses", "view"),
+    hasPermission(user.id, "inventory", "view"),
+    hasPermission(user.id, "fitment", "view"),
+    hasPermission(user.id, "inventory", "update"),
+    hasPermission(user.id, "warehouse_transfers", "view"),
+    hasPermission(user.id, "warehouse_stock_reports", "view"),
+  ]);
+
+  const navigation = {
+    canViewDashboard,
+    canViewWarehouses,
+    canViewInventory,
+    canViewFitment,
+    canUpdateInventory,
+    canViewTransfers,
+    canViewStockReports,
+    isAdmin,
+  };
+
+  return (
+    <DashboardShell user={user} navigation={navigation}>
+      {children}
+    </DashboardShell>
+  );
+}
+
+
+
+========== FILE: src/app/dashboard/inventory/SalesPanel.jsx ==========
+
+
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+/* =========================================================
+   HELPERS
+========================================================= */
+
+function money(value, currency = "USD") {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+    }).format(Number(value || 0));
+  } catch {
+    return `${currency} ${Number(value || 0).toFixed(2)}`;
+  }
+}
+
+function newRequestKey() {
+  if (typeof crypto !== "undefined" && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function formatDate(value) {
+  if (!value) return "Date unavailable";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "Date unavailable";
+
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+const initialForm = (productPrice) => ({
+  customerId: "",
+  customerName: "",
+  customerPhone: "",
+  customerEmail: "",
+  binId: "",
+  quantity: "1",
+  unitPrice: String(productPrice ?? "0"),
+  discountAmount: "0",
+  notes: "",
+});
+
+const inputClass =
+  "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
+
+const labelClass =
+  "mb-2 block text-sm font-semibold text-slate-700";
+
+/* =========================================================
+   SEARCHABLE DROPDOWN
+
+   Supports:
+   - Manual typing and searching
+   - Searchable option labels and keywords
+   - Controlled selection
+   - No-results message
+========================================================= */
+
+function SearchableDropdown({
+  id,
+  value,
+  options,
+  onChange,
+  placeholder = "Search and select...",
+  searchPlaceholder = "Type to search...",
+  disabled = false,
+  emptyMessage = "No matching results found.",
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const containerRef = useRef(null);
+
+  const selectedOption = options.find(
+    (option) => String(option.value) === String(value)
+  );
+
+  const filteredOptions = useMemo(() => {
+    const search = query.trim().toLowerCase();
+
+    if (!search) return options;
+
+    return options.filter((option) => {
+      const searchableText = [
+        option.label,
+        option.searchText,
+        option.description,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+
+      return searchableText.includes(search);
+    });
+  }, [options, query]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function handleOutsideClick(event) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target)
+      ) {
+        closeDropdown();
+      }
+    }
+
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        closeDropdown();
+      }
+    }
+
+    document.addEventListener("pointerdown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open]);
+
+  function closeDropdown() {
+    setOpen(false);
+    setQuery("");
+  }
+
+  function selectOption(option) {
+    onChange(option.value);
+    closeDropdown();
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full"
+    >
+      <input
+        id={id}
+        type="text"
+        value={open ? query : selectedOption?.label || ""}
+        disabled={disabled}
+        autoComplete="off"
+        placeholder={open ? searchPlaceholder : placeholder}
+        onFocus={() => {
+          if (!disabled) {
+            setOpen(true);
+            setQuery("");
+          }
+        }}
+        onClick={() => {
+          if (!disabled) setOpen(true);
+        }}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && filteredOptions.length === 1) {
+            event.preventDefault();
+            selectOption(filteredOptions[0]);
+          }
+        }}
+        className={`${inputClass} ${
+          disabled ? "cursor-not-allowed" : ""
+        }`}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={`${id}-options`}
+        aria-autocomplete="list"
+      />
+
+      {open && !disabled && (
+        <div
+          id={`${id}-options`}
+          className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+        >
+          <div
+            role="listbox"
+            className="max-h-64 overflow-y-auto p-1.5"
+          >
+            {filteredOptions.length > 0 ? (
+              filteredOptions.map((option) => {
+                const isSelected =
+                  String(option.value) === String(value);
+
+                return (
+                  <button
+                    key={String(option.value)}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => selectOption(option)}
+                    className={`w-full rounded-lg px-3 py-3 text-left transition ${
+                      isSelected
+                        ? "bg-blue-50 text-blue-800"
+                        : "text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold">
+                      {option.label}
+                    </span>
+
+                    {option.description && (
+                      <span className="mt-1 block text-xs text-slate-500">
+                        {option.description}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            ) : (
+              <div className="px-3 py-5 text-center">
+                <p className="text-sm font-semibold text-slate-600">
+                  {emptyMessage}
+                </p>
+
+                <p className="mt-1 text-xs text-slate-400">
+                  Try a different search term.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-slate-100 bg-slate-50 p-2.5">
+            <button
+              type="button"
+              onClick={closeDropdown}
+              className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/20"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+/* =========================================================
+   SUMMARY CARD
+========================================================= */
+
+function SummaryCard({
+  label,
+  value,
+  description,
+  accent = "blue",
+}) {
+  const accents = {
+    blue: "bg-blue-50 text-blue-700",
+    green: "bg-emerald-50 text-emerald-700",
+    violet: "bg-violet-50 text-violet-700",
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-medium text-slate-500">
+            {label}
+          </p>
+
+          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+            {value}
+          </p>
+
+          {description && (
+            <p className="mt-1 text-xs text-slate-400">
+              {description}
+            </p>
+          )}
+        </div>
+
+        <div
+          className={`flex h-10 w-10 items-center justify-center rounded-xl text-xs font-bold ${
+            accents[accent] || accents.blue
+          }`}
+        >
+          {accent === "blue"
+            ? "01"
+            : accent === "green"
+              ? "02"
+              : "03"}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* =========================================================
+   SECTION HEADING
+========================================================= */
+
+function SectionHeading({
+  title,
+  description,
+  right,
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h4 className="text-base font-bold text-slate-900">
+          {title}
+        </h4>
+
+        {description && (
+          <p className="mt-1 text-sm text-slate-500">
+            {description}
+          </p>
+        )}
+      </div>
+
+      {right}
+    </div>
+  );
+}
+
+/* =========================================================
+   MAIN COMPONENT
+========================================================= */
+
+function SalesPanelContent({
+  productId,
+  productName,
+  productSku,
+  productPrice,
+  productCurrency,
+  productIsActive,
+  canCreate,
+  onSaleComplete,
+}) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(Boolean(productId));
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [success, setSuccess] = useState(null);
+
+  const [customerChoice, setCustomerChoice] = useState("");
+  const [manualCustomer, setManualCustomer] = useState(false);
+
+  const [form, setForm] = useState(() =>
+    initialForm(productPrice)
+  );
+
+  const requestControllerRef = useRef(null);
+
+  /* =======================================================
+     DERIVED DATA
+  ======================================================= */
+
+  const currency =
+    data?.product?.currency || productCurrency || "USD";
+
+  const bins = Array.isArray(data?.bins) ? data.bins : [];
+
+  const customers = Array.isArray(data?.customers)
+    ? data.customers
+    : [];
+
+  const sales = Array.isArray(data?.sales) ? data.sales : [];
+
+  const customerOptions = useMemo(
+    () =>
+      customers.map((customer) => ({
+        value: String(customer.id),
+        label: customer.name || "Unnamed customer",
+        searchText: [
+          customer.name,
+          customer.phone,
+          customer.email,
+          customer.id,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        description: [
+          customer.phone,
+          customer.email,
+        ]
+          .filter(Boolean)
+          .join(" | "),
+      })),
+    [customers]
+  );
+
+  const binOptions = useMemo(
+    () =>
+      bins.map((bin) => ({
+        value: String(bin.bin_id),
+        label: `${bin.warehouse_name} / ${bin.rack_code} / ${bin.bin_code}`,
+        searchText: [
+          bin.warehouse_name,
+          bin.rack_code,
+          bin.bin_code,
+          bin.bin_id,
+          bin.stock_id,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        description: `Bin available: ${Number(
+          bin.sellable_quantity
+        ).toLocaleString("en-US")} | Warehouse available: ${Number(
+          bin.quantity_available
+        ).toLocaleString("en-US")}`,
+      })),
+    [bins]
+  );
+
+  const selectedBin = useMemo(
+    () =>
+      bins.find(
+        (bin) => String(bin.bin_id) === String(form.binId)
+      ),
+    [bins, form.binId]
+  );
+
+  const subtotal =
+    Math.round(
+      Number(form.quantity || 0) *
+        Number(form.unitPrice || 0) *
+        100
+    ) / 100;
+
+  const discount = Number(form.discountAmount || 0);
+
+  const grandTotal = Math.max(
+    0,
+    Math.round((subtotal - discount) * 100) / 100
+  );
+
+  /* =======================================================
+     FETCH SALES DATA
+  ======================================================= */
+
+  const fetchSalesData = useCallback(
+    async (signal) => {
+      if (!productId) {
+        throw new Error("Product information is unavailable.");
+      }
+
+      const response = await fetch(
+        `/api/inventory/${encodeURIComponent(productId)}/sales`,
+        {
+          cache: "no-store",
+          signal,
+        }
+      );
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || "Unable to load sales."
+        );
+      }
+
+      return result;
+    },
+    [productId]
+  );
+
+  /* =======================================================
+     LOAD / REFRESH SALES
+  ======================================================= */
+
+  const loadSales = useCallback(
+    async (showRefresh = false) => {
+      if (!productId) {
+        setLoading(false);
+        setError("Product information is unavailable.");
+        return;
+      }
+
+      requestControllerRef.current?.abort();
+
+      const controller = new AbortController();
+      requestControllerRef.current = controller;
+
+      if (showRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      setError("");
+
+      try {
+        const result = await fetchSalesData(controller.signal);
+
+        if (!controller.signal.aborted) {
+          setData(result);
+        }
+      } catch (err) {
+        if (
+          !controller.signal.aborted &&
+          err.name !== "AbortError"
+        ) {
+          setError(err.message || "Unable to load sales.");
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+
+          if (requestControllerRef.current === controller) {
+            requestControllerRef.current = null;
+          }
+        }
+      }
+    },
+    [fetchSalesData, productId]
+  );
+
+  /* =======================================================
+     INITIAL LOAD
+  ======================================================= */
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadSales();
+    }, 0);
+
+    return () => {
+      clearTimeout(timer);
+      requestControllerRef.current?.abort();
+      requestControllerRef.current = null;
+    };
+  }, [loadSales]);
+
+  /* =======================================================
+     FORM HANDLERS
+  ======================================================= */
+
+  function updateField(event) {
+    const { name, value } = event.target;
+
+    setForm((current) => ({
+      ...current,
+      [name]: value,
+    }));
+  }
+
+  function handleCustomerChange(value) {
+    setCustomerChoice(value);
+
+    if (!value) {
+      setForm((current) => ({
+        ...current,
+        customerId: "",
+        customerName: "",
+        customerPhone: "",
+        customerEmail: "",
+      }));
+
+      return;
+    }
+
+    const customer = customers.find(
+      (item) => String(item.id) === String(value)
+    );
+
+    if (!customer) {
+      setCustomerChoice("");
+
+      setForm((current) => ({
+        ...current,
+        customerId: "",
+        customerName: "",
+        customerPhone: "",
+        customerEmail: "",
+      }));
+
+      return;
+    }
+
+    setManualCustomer(false);
+
+    setForm((current) => ({
+      ...current,
+      customerId: String(customer.id),
+      customerName: customer.name || "",
+      customerPhone: customer.phone || "",
+      customerEmail: customer.email || "",
+    }));
+  }
+
+  function openManualCustomer() {
+    setError("");
+    setCustomerChoice("");
+    setManualCustomer(true);
+
+    setForm((current) => ({
+      ...current,
+      customerId: "",
+      customerName: "",
+      customerPhone: "",
+      customerEmail: "",
+    }));
+  }
+
+  function cancelManualCustomer() {
+    setManualCustomer(false);
+
+    setForm((current) => ({
+      ...current,
+      customerId: "",
+      customerName: "",
+      customerPhone: "",
+      customerEmail: "",
+    }));
+  }
+
+  function handleBinChange(value) {
+    setForm((current) => ({
+      ...current,
+      binId: value,
+    }));
+  }
+
+  /* =======================================================
+     SUBMIT SALE
+  ======================================================= */
+
+  async function submitSale(event) {
+    event.preventDefault();
+
+    setError("");
+    setSuccess(null);
+
+    if (!productId) {
+      setError("Product information is unavailable.");
+      return;
+    }
+
+    if (!manualCustomer && !customerChoice) {
+      setError(
+        "Please select an existing customer or add a customer manually."
+      );
+      return;
+    }
+
+    if (manualCustomer && !form.customerName.trim()) {
+      setError("Customer name is required.");
+      return;
+    }
+
+    if (!selectedBin) {
+      setError(
+        "Select a warehouse and bin containing this product."
+      );
+      return;
+    }
+
+    if (
+      !Number.isFinite(Number(form.quantity)) ||
+      Number(form.quantity) <= 0
+    ) {
+      setError("Enter a valid sale quantity.");
+      return;
+    }
+
+    if (
+      Number(form.quantity) > Number(selectedBin.sellable_quantity)
+    ) {
+      setError(
+        "Sale quantity exceeds the selected bin quantity."
+      );
+      return;
+    }
+
+    if (
+      !Number.isFinite(Number(form.unitPrice)) ||
+      Number(form.unitPrice) < 0
+    ) {
+      setError("Enter a valid unit selling price.");
+      return;
+    }
+
+    if (
+      !Number.isFinite(discount) ||
+      discount < 0 ||
+      discount > subtotal
+    ) {
+      setError("Discount cannot exceed the subtotal.");
+      return;
+    }
+
+    if (
+      manualCustomer &&
+      form.customerEmail.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+        form.customerEmail.trim()
+      )
+    ) {
+      setError("Enter a valid customer email address.");
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const response = await fetch(
+        `/api/inventory/${encodeURIComponent(productId)}/sales`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            warehouseId: selectedBin.warehouse_id,
+            binId: selectedBin.bin_id,
+
+            customerId: manualCustomer ? "" : form.customerId,
+
+            customerName: form.customerName.trim(),
+            customerPhone: form.customerPhone.trim(),
+            customerEmail: form.customerEmail.trim(),
+
+            quantity: form.quantity,
+            unitPrice: form.unitPrice,
+            discountAmount: form.discountAmount || "0",
+            notes: form.notes.trim(),
+            requestKey: newRequestKey(),
+          }),
+        }
+      );
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || "Unable to complete sale."
+        );
+      }
+
+      setSuccess(result.sale);
+
+      setCustomerChoice("");
+      setManualCustomer(false);
+      setForm(initialForm(productPrice));
+
+      await loadSales(true);
+
+      if (onSaleComplete) {
+        await onSaleComplete();
+      }
+    } catch (err) {
+      setError(err.message || "Unable to complete sale.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  /* =======================================================
+     LOADING STATE
+  ======================================================= */
+
+  if (loading) {
+    return (
+      <div className="space-y-5">
+        <div className="animate-pulse rounded-2xl border border-slate-200 bg-white p-6">
+          <div className="h-5 w-40 rounded bg-slate-200" />
+          <div className="mt-3 h-3 w-64 rounded bg-slate-100" />
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            {[1, 2, 3].map((item) => (
+              <div
+                key={item}
+                className="h-24 rounded-xl bg-slate-100"
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="h-64 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+
+        <p className="text-center text-sm text-slate-500">
+          Loading product sales...
+        </p>
+      </div>
+    );
+  }
+
+  /* =======================================================
+     RENDER
+  ======================================================= */
+
+  return (
+    <div className="space-y-6 pb-4">
+      {/* PAGE HEADER */}
+
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-blue-900 px-5 py-6 sm:px-7">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-200">
+                Inventory management
+              </p>
+
+              <h3 className="mt-2 text-2xl font-bold text-white">
+                Product Sales
+              </h3>
+
+              <p className="mt-2 text-sm text-slate-300">
+                Manage sales, customers, stock allocation and revenue.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => loadSales(true)}
+              disabled={refreshing}
+              className="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20 disabled:opacity-60"
+            >
+              {refreshing ? "Refreshing..." : "Refresh data"}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-3 px-5 py-4 sm:grid-cols-2 sm:px-7">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+              Product
+            </p>
+
+            <p className="mt-1 font-semibold text-slate-900">
+              {productName || "Unnamed product"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+              SKU
+            </p>
+
+            <p className="mt-1 font-semibold text-slate-900">
+              {productSku || "Not available"}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ERROR MESSAGE */}
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5"
+        >
+          <div>
+            <p className="text-sm font-semibold text-red-800">
+              Something needs your attention
+            </p>
+
+            <p className="mt-1 text-sm text-red-700">
+              {error}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="rounded-lg px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* SUCCESS MESSAGE */}
+
+      {success && (
+        <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50">
+          <div className="border-b border-emerald-100 px-5 py-4">
+            <p className="text-base font-bold text-emerald-900">
+              Sale completed successfully
+            </p>
+
+            <p className="mt-1 text-sm text-emerald-700">
+              The sale has been saved and the stock has been updated.
+            </p>
+          </div>
+
+          <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-xs font-medium text-emerald-700">
+                Invoice number
+              </p>
+
+              <p className="mt-1 font-bold text-emerald-950">
+                {success.invoiceNumber || "Not available"}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-emerald-700">
+                Customer
+              </p>
+
+              <p className="mt-1 font-bold text-emerald-950">
+                {success.customerName || "Not available"}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-emerald-700">
+                Quantity sold
+              </p>
+
+              <p className="mt-1 font-bold text-emerald-950">
+                {success.quantity}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-emerald-700">
+                Sale total
+              </p>
+
+              <p className="mt-1 text-lg font-bold text-emerald-950">
+                {money(success.grandTotal, success.currency)}
+              </p>
+            </div>
+          </div>
+
+          <div className="border-t border-emerald-100 px-5 py-3 text-sm text-emerald-800">
+            Remaining warehouse stock:{" "}
+            <strong>{success.quantityAfter}</strong>
+          </div>
+        </div>
+      )}
+
+      {/* SALES SUMMARY */}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <SummaryCard
+          label="Completed sales"
+          value={Number(
+            data?.summary?.sale_count || 0
+          ).toLocaleString("en-US")}
+          description="Total recorded transactions"
+          accent="blue"
+        />
+
+        <SummaryCard
+          label="Units sold"
+          value={Number(
+            data?.summary?.units_sold || 0
+          ).toLocaleString("en-US")}
+          description="Total product quantity sold"
+          accent="green"
+        />
+
+        <SummaryCard
+          label="Total revenue"
+          value={money(data?.summary?.revenue, currency)}
+          description="Revenue generated by this product"
+          accent="violet"
+        />
+      </div>
+
+      {/* CREATE SALE FORM */}
+
+      {canCreate && productIsActive !== false && (
+        <form
+          onSubmit={submitSale}
+          className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+        >
+          <div className="border-b border-slate-100 bg-slate-50/80 px-5 py-5 sm:px-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-lg font-bold text-slate-900">
+                  Create new sale
+                </h4>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Complete the details below to record a product sale.
+                </p>
+              </div>
+
+              <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
+                New transaction
+              </span>
+            </div>
+
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              Stock is deducted only after the sale has been successfully
+              saved.
+            </p>
+          </div>
+
+          <div className="space-y-7 p-5 sm:p-7">
+            {/* CUSTOMER SECTION */}
+
+            <section>
+              <SectionHeading
+                title="Customer information"
+                description="Search and select a saved customer or enter new customer details."
+                right={
+                  <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
+                    {customers.length} saved customer
+                    {customers.length === 1 ? "" : "s"}
+                  </span>
+                }
+              />
+
+              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <div className="flex-1">
+                    <label
+                      className={labelClass}
+                      htmlFor="sale-customer"
+                    >
+                      Search and select customer
+                    </label>
+
+                    <SearchableDropdown
+                      id="sale-customer"
+                      value={customerChoice}
+                      options={customerOptions}
+                      onChange={handleCustomerChange}
+                      disabled={manualCustomer}
+                      placeholder="Select an existing customer"
+                      searchPlaceholder="Search by customer name, phone or email..."
+                      emptyMessage="No customers found."
+                    />
+
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      Type a customer name, phone number or email to find a customer.
+                    </p>
+                  </div>
+
+                  {!manualCustomer ? (
+                    <button
+                      type="button"
+                      onClick={openManualCustomer}
+                      className="rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-700"
+                    >
+                      Add customer manually
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={cancelManualCustomer}
+                      className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+                    >
+                      Cancel manual entry
+                    </button>
+                  )}
+                </div>
+
+                {/* MANUAL CUSTOMER */}
+
+                {manualCustomer && (
+                  <div className="mt-5 rounded-xl border border-blue-200 bg-white p-4 sm:p-5">
+                    <div className="mb-4">
+                      <h5 className="font-bold text-slate-900">
+                        New customer details
+                      </h5>
+
+                      <p className="mt-1 text-xs leading-5 text-slate-500">
+                        Customer information will be saved automatically
+                        when this sale is completed.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                      <label className="text-sm">
+                        <span className={labelClass}>
+                          Customer name *
+                        </span>
+
+                        <input
+                          required
+                          name="customerName"
+                          value={form.customerName}
+                          onChange={updateField}
+                          maxLength={180}
+                          className={inputClass}
+                          placeholder="Enter customer name"
+                        />
+                      </label>
+
+                      <label className="text-sm">
+                        <span className={labelClass}>
+                          Phone number
+                        </span>
+
+                        <input
+                          name="customerPhone"
+                          value={form.customerPhone}
+                          onChange={updateField}
+                          maxLength={50}
+                          className={inputClass}
+                          placeholder="Enter phone number"
+                        />
+                      </label>
+
+                      <label className="text-sm">
+                        <span className={labelClass}>
+                          Email address
+                        </span>
+
+                        <input
+                          type="email"
+                          name="customerEmail"
+                          value={form.customerEmail}
+                          onChange={updateField}
+                          maxLength={180}
+                          className={inputClass}
+                          placeholder="customer@example.com"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {/* SELECTED CUSTOMER */}
+
+                {!manualCustomer && customerChoice && (
+                  <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                      Selected customer
+                    </p>
+
+                    <p className="mt-2 font-bold text-emerald-950">
+                      {form.customerName}
+                    </p>
+
+                    <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm text-emerald-800">
+                      <span>
+                        Phone: {form.customerPhone || "Not provided"}
+                      </span>
+
+                      <span>
+                        Email: {form.customerEmail || "Not provided"}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* STOCK LOCATION */}
+
+            <section>
+              <SectionHeading
+                title="Stock allocation"
+                description="Search for a warehouse, rack or bin containing available stock."
+              />
+
+              <div className="mt-4">
+                <label
+                  className={labelClass}
+                  htmlFor="sale-bin"
+                >
+                  Search warehouse / rack / bin *
+                </label>
+
+                <SearchableDropdown
+                  id="sale-bin"
+                  value={form.binId}
+                  options={binOptions}
+                  onChange={handleBinChange}
+                  placeholder="Select a stocked bin"
+                  searchPlaceholder="Search warehouse, rack or bin..."
+                  emptyMessage="No stocked bins found."
+                />
+
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Type a warehouse name, rack code or bin code to find available stock.
+                </p>
+
+                {selectedBin && (
+                  <div className="mt-3 grid gap-3 rounded-xl border border-blue-100 bg-blue-50/70 p-4 sm:grid-cols-3">
+                    <div>
+                      <p className="text-xs font-medium text-slate-500">
+                        Selected warehouse
+                      </p>
+
+                      <p className="mt-1 text-sm font-semibold text-slate-900">
+                        {selectedBin.warehouse_name}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-medium text-slate-500">
+                        Selected bin
+                      </p>
+
+                      <p className="mt-1 text-sm font-semibold text-slate-900">
+                        {selectedBin.rack_code} / {selectedBin.bin_code}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-medium text-slate-500">
+                        Sellable quantity
+                      </p>
+
+                      <p className="mt-1 text-sm font-bold text-blue-800">
+                        {Number(
+                          selectedBin.sellable_quantity
+                        ).toLocaleString("en-US")}{" "}
+                        units
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {!bins.length && (
+                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                    <p className="text-sm font-semibold text-amber-900">
+                      No available stock
+                    </p>
+
+                    <p className="mt-1 text-sm text-amber-800">
+                      No active bin with sellable stock is available for this
+                      product.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* PRICING SECTION */}
+
+            <section>
+              <SectionHeading
+                title="Sale details"
+                description="Enter the selling quantity, unit price and any discount."
+              />
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <label className="text-sm">
+                  <span className={labelClass}>
+                    Quantity *
+                  </span>
+
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    max={
+                      selectedBin
+                        ? Number(selectedBin.sellable_quantity)
+                        : undefined
+                    }
+                    step="1"
+                    name="quantity"
+                    value={form.quantity}
+                    onChange={updateField}
+                    className={inputClass}
+                    placeholder="Enter quantity"
+                  />
+
+                  {selectedBin && (
+                    <span className="mt-1.5 block text-xs text-slate-500">
+                      Maximum available: {selectedBin.sellable_quantity}
+                    </span>
+                  )}
+                </label>
+
+                <label className="text-sm">
+                  <span className={labelClass}>
+                    Unit selling price ({currency}) *
+                  </span>
+
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="any"
+                    name="unitPrice"
+                    value={form.unitPrice}
+                    onChange={updateField}
+                    className={inputClass}
+                    placeholder=" 0"
+                  />
+                </label>
+
+                <label className="text-sm">
+                  <span className={labelClass}>
+                    Discount ({currency})
+                  </span>
+
+                  <input
+                    type="number"
+                    min="0"
+                    max={subtotal}
+                    step="any"
+                    name="discountAmount"
+                    value={form.discountAmount}
+                    onChange={updateField}
+                    className={inputClass}
+                    placeholder=" 0"
+                  />
+
+                  <span className="mt-1.5 block text-xs text-slate-500">
+                    Cannot exceed the sale subtotal.
+                  </span>
+                </label>
+              </div>
+            </section>
+
+            {/* NOTES */}
+
+            <section>
+              <SectionHeading
+                title="Additional information"
+                description="Add any instructions or notes related to this sale."
+              />
+
+              <label className="mt-4 block text-sm">
+                <span className={labelClass}>
+                  Sale notes
+                </span>
+
+                <textarea
+                  name="notes"
+                  value={form.notes}
+                  onChange={updateField}
+                  rows={3}
+                  maxLength={5000}
+                  className={`${inputClass} resize-y`}
+                  placeholder="Enter optional sale notes..."
+                />
+
+                <span className="mt-1.5 block text-right text-xs text-slate-400">
+                  {form.notes.length}/5000 characters
+                </span>
+              </label>
+            </section>
+
+            {/* TOTAL SUMMARY */}
+
+            <section className="overflow-hidden rounded-2xl border border-slate-200">
+              <div className="border-b border-slate-200 bg-slate-50 px-5 py-4">
+                <h5 className="font-bold text-slate-900">
+                  Payment summary
+                </h5>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Review the calculated amount before completing the sale.
+                </p>
+              </div>
+
+              <div className="space-y-3 p-5">
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate-500">
+                    Quantity
+                  </span>
+
+                  <span className="font-semibold text-slate-800">
+                    {Number(form.quantity || 0).toLocaleString("en-US")}{" "}
+                    units
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate-500">
+                    Unit selling price
+                  </span>
+
+                  <span className="font-semibold text-slate-800">
+                    {money(form.unitPrice, currency)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate-500">
+                    Subtotal
+                  </span>
+
+                  <span className="font-semibold text-slate-800">
+                    {money(subtotal, currency)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate-500">
+                    Discount
+                  </span>
+
+                  <span className="font-semibold text-red-600">
+                    - {money(discount, currency)}
+                  </span>
+                </div>
+
+                <div className="border-t border-dashed border-slate-200 pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-slate-700">
+                        Grand total
+                      </p>
+
+                      <p className="mt-1 text-xs text-slate-400">
+                        Final amount after discount
+                      </p>
+                    </div>
+
+                    <p className="text-2xl font-extrabold tracking-tight text-blue-700 sm:text-3xl">
+                      {money(grandTotal, currency)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* FORM ACTIONS */}
+
+            <div className="flex flex-col-reverse items-stretch justify-between gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center">
+              <p className="max-w-md text-xs leading-5 text-slate-500">
+                Please verify the customer, stock location and total before
+                submitting this transaction.
+              </p>
+
+              <button
+                type="submit"
+                disabled={
+                  submitting ||
+                  !bins.length ||
+                  !selectedBin ||
+                  (!manualCustomer && !customerChoice) ||
+                  (manualCustomer && !form.customerName.trim()) ||
+                  !Number.isFinite(Number(form.quantity)) ||
+                  Number(form.quantity) <= 0 ||
+                  Number(form.quantity) >
+                    Number(selectedBin?.sellable_quantity || 0) ||
+                  !Number.isFinite(Number(form.unitPrice)) ||
+                  Number(form.unitPrice) < 0 ||
+                  !Number.isFinite(discount) ||
+                  discount < 0 ||
+                  discount > subtotal
+                }
+                className="rounded-xl bg-blue-700 px-7 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-800 hover:shadow-md disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+              >
+                {submitting ? "Processing sale..." : "Complete sale"}
+              </button>
+            </div>
+
+            {customers.length === 0 && (
+              <p className="text-xs text-slate-500">
+                No saved customers are available. Use Add customer manually
+                to enter customer information.
+              </p>
+            )}
+          </div>
+        </form>
+      )}
+
+      {/* INACTIVE PRODUCT */}
+
+      {canCreate && productIsActive === false && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+          <h4 className="font-bold text-amber-900">
+            Product is inactive
+          </h4>
+
+          <p className="mt-1 text-sm text-amber-800">
+            New sales cannot be created while this product is inactive.
+          </p>
+        </div>
+      )}
+
+      {/* VIEW ONLY */}
+
+      {!canCreate && (
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+          <h4 className="font-bold text-slate-800">
+            View-only access
+          </h4>
+
+          <p className="mt-1 text-sm leading-6 text-slate-600">
+            You can view product sales and transaction history, but you do
+            not have permission to create new sales.
+          </p>
+        </div>
+      )}
+
+      {/* SALES HISTORY */}
+
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
+          <div>
+            <h4 className="text-lg font-bold text-slate-900">
+              Sales history
+            </h4>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Latest 100 sales recorded for this product.
+            </p>
+          </div>
+
+          <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
+            {sales.length} transaction{sales.length === 1 ? "" : "s"}
+          </span>
+        </div>
+
+        {sales.length > 0 ? (
+          <>
+            {/* MOBILE SALES CARDS */}
+
+            <div className="space-y-3 p-4 md:hidden">
+              {sales.map((sale) => (
+                <div
+                  key={`${sale.id}-${sale.invoice_number}`}
+                  className="rounded-xl border border-slate-200 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs text-slate-400">
+                        Invoice
+                      </p>
+
+                      <p className="mt-1 break-all font-bold text-slate-900">
+                        {sale.invoice_number}
+                      </p>
+                    </div>
+
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                        sale.status === "COMPLETED"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {sale.status || "Unknown"}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-4">
+                    <div>
+                      <p className="text-xs text-slate-400">
+                        Customer
+                      </p>
+
+                      <p className="mt-1 break-words text-sm font-semibold text-slate-800">
+                        {sale.customer_name || "Walk-in customer"}
+                      </p>
+
+                      {sale.customer_phone && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          {sale.customer_phone}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-slate-400">
+                        Date
+                      </p>
+
+                      <p className="mt-1 text-sm text-slate-700">
+                        {formatDate(sale.sale_date)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-slate-400">
+                        Warehouse / Bin
+                      </p>
+
+                      <p className="mt-1 text-sm font-medium text-slate-700">
+                        {sale.warehouse_name || "N/A"} /{" "}
+                        {sale.bin_code || "N/A"}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-slate-400">
+                        Quantity
+                      </p>
+
+                      <p className="mt-1 text-sm font-semibold text-slate-800">
+                        {sale.quantity}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-slate-400">
+                        Unit price
+                      </p>
+
+                      <p className="mt-1 text-sm text-slate-700">
+                        {money(sale.unit_price, sale.currency)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-slate-400">
+                        Total amount
+                      </p>
+
+                      <p className="mt-1 text-base font-bold text-blue-700">
+                        {money(sale.line_total, sale.currency)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* DESKTOP SALES TABLE */}
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[950px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-5 py-4">Invoice</th>
+                    <th className="px-5 py-4">Date</th>
+                    <th className="px-5 py-4">Customer</th>
+                    <th className="px-5 py-4">Warehouse / Bin</th>
+                    <th className="px-5 py-4 text-right">Quantity</th>
+                    <th className="px-5 py-4 text-right">Unit price</th>
+                    <th className="px-5 py-4 text-right">Total</th>
+                    <th className="px-5 py-4">Status</th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-slate-100">
+                  {sales.map((sale) => (
+                    <tr
+                      key={`${sale.id}-${sale.invoice_number}`}
+                      className="transition hover:bg-slate-50/80"
+                    >
+                      <td className="px-5 py-4">
+                        <span className="font-semibold text-slate-900">
+                          {sale.invoice_number}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-5 py-4 text-slate-600">
+                        {formatDate(sale.sale_date)}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <p className="font-medium text-slate-800">
+                          {sale.customer_name || "Walk-in customer"}
+                        </p>
+
+                        {sale.customer_phone && (
+                          <p className="mt-1 text-xs text-slate-400">
+                            {sale.customer_phone}
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+                        <p>{sale.warehouse_name || "N/A"}</p>
+
+                        <p className="mt-1 text-xs text-slate-400">
+                          Bin: {sale.bin_code || "N/A"}
+                        </p>
+                      </td>
+
+                      <td className="px-5 py-4 text-right font-medium text-slate-700">
+                        {Number(sale.quantity).toLocaleString("en-US")}
+                      </td>
+
+                      <td className="px-5 py-4 text-right text-slate-600">
+                        {money(sale.unit_price, sale.currency)}
+                      </td>
+
+                      <td className="px-5 py-4 text-right font-bold text-slate-900">
+                        {money(sale.line_total, sale.currency)}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            sale.status === "COMPLETED"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {sale.status || "Unknown"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <div className="px-5 py-14 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-sm font-bold text-slate-400">
+              00
+            </div>
+
+            <h5 className="mt-4 font-bold text-slate-800">
+              No sales recorded yet
+            </h5>
+
+            <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">
+              Sales transactions for this product will appear here after
+              the first successful sale.
+            </p>
+          </div>
+        )}
+
+        <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+          <p className="text-xs text-slate-500">
+            Showing the latest {sales.length} of up to 100 recorded
+            transactions.
+          </p>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* =========================================================
+   PRODUCT KEYED BOUNDARY
+========================================================= */
+
+export default function SalesPanel({
+  product,
+  canCreate,
+  onSaleComplete,
+}) {
+  const productId = product?.id ?? null;
+  const productName = product?.name || "";
+  const productSku = product?.sku || "";
+  const productPrice = product?.regular_price ?? "0";
+  const productCurrency = product?.currency || "USD";
+  const productIsActive = product?.is_active;
+
+  return (
+    <SalesPanelContent
+      key={productId ?? "missing-product"}
+      productId={productId}
+      productName={productName}
+      productSku={productSku}
+      productPrice={productPrice}
+      productCurrency={productCurrency}
+      productIsActive={productIsActive}
+      canCreate={canCreate}
+      onSaleComplete={onSaleComplete}
+    />
+  );
+}
+

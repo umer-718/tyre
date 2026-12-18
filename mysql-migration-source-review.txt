@@ -1,0 +1,3867 @@
+
+
+============================================================
+FILE: src\lib\db.js
+============================================================
+import pg from "pg";
+
+const { Pool } = pg;
+
+const globalForPg = globalThis;
+
+const pool =
+  globalForPg.tyrePgPool ||
+  new Pool({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT || 5432),
+    database: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    max: 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 5000,
+  });
+
+if (process.env.NODE_ENV !== "production") {
+  globalForPg.tyrePgPool = pool;
+}
+
+pool.on("error", (error) => {
+  console.error("PostgreSQL pool error:", error.message);
+});
+
+export default pool;
+
+
+
+============================================================
+FILE: src\lib\auth.js
+============================================================
+import { cookies } from "next/headers";
+import { jwtVerify } from "jose";
+import { createHash } from "crypto";
+import pool from "@/lib/db";
+
+const COOKIE_NAME = "tyre_session";
+
+function hashToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function getCurrentUser() {
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(COOKIE_NAME)?.value;
+
+    if (!token || !process.env.AUTH_SECRET) {
+      return null;
+    }
+
+    const secret = new TextEncoder().encode(process.env.AUTH_SECRET);
+
+    const { payload } = await jwtVerify(token, secret);
+
+    if (!payload.sub) {
+      return null;
+    }
+
+    const tokenHash = hashToken(token);
+
+    const result = await pool.query(
+      `SELECT
+        u.id,
+        u.full_name,
+        u.email,
+        u.phone,
+        u.status,
+        r.name AS role
+       FROM user_sessions s
+       JOIN users u ON u.id = s.user_id
+       JOIN roles r ON r.id = u.role_id
+       WHERE s.token_hash = $1
+         AND s.user_id = $2
+         AND s.revoked_at IS NULL
+         AND s.expires_at > NOW()
+         AND u.status = 'ACTIVE'
+       LIMIT 1`,
+      [tokenHash, payload.sub]
+    );
+
+    if (!result.rowCount) {
+      return null;
+    }
+
+    return result.rows[0];
+  } catch {
+    return null;
+  }
+}
+
+
+============================================================
+FILE: src\lib\permissions.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+
+export async function getUserPermissions(userId) {
+  const result = await pool.query(
+    `
+      SELECT
+        m.module_key,
+        m.name AS module_name,
+        p.action
+      FROM users u
+      JOIN role_permissions rp ON rp.role_id = u.role_id
+      JOIN permissions p ON p.id = rp.permission_id
+      JOIN modules m ON m.id = p.module_id
+      WHERE u.id = $1
+        AND u.status = 'ACTIVE'
+      ORDER BY m.module_key, p.action
+    `,
+    [userId]
+  );
+
+  return result.rows;
+}
+
+export async function hasPermission(userId, moduleKey, action) {
+  const result = await pool.query(
+    `
+      SELECT EXISTS (
+        SELECT 1
+        FROM users u
+        JOIN role_permissions rp ON rp.role_id = u.role_id
+        JOIN permissions p ON p.id = rp.permission_id
+        JOIN modules m ON m.id = p.module_id
+        WHERE u.id = $1
+          AND u.status = 'ACTIVE'
+          AND m.module_key = $2
+          AND p.action = $3
+      ) AS allowed
+    `,
+    [userId, moduleKey, action]
+  );
+
+  return result.rows[0]?.allowed === true;
+}
+
+export async function requirePermission(moduleKey, action) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, message: "Authentication required." },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const allowed = await hasPermission(user.id, moduleKey, action);
+
+  if (!allowed) {
+    return {
+      user,
+      response: NextResponse.json(
+        { success: false, message: "You do not have permission to perform this action." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { user, response: null };
+}
+
+
+
+============================================================
+FILE: src\lib\warehouse-access.js
+============================================================
+import pool from "@/lib/db";
+import { NextResponse } from "next/server";
+
+export async function getAccessibleWarehouseIds(user) {
+  if (user.role === "ADMIN") return null;
+
+  const result = await pool.query(
+    `
+      SELECT uwa.warehouse_id
+      FROM user_warehouse_access uwa
+      JOIN warehouses w ON w.id = uwa.warehouse_id
+      WHERE uwa.user_id = $1
+        AND w.is_active = TRUE
+      ORDER BY uwa.warehouse_id
+    `,
+    [user.id]
+  );
+
+  return result.rows.map((row) => String(row.warehouse_id));
+}
+
+export async function requireWarehouseAccess(user, warehouseId) {
+  if (!/^\d+$/.test(String(warehouseId))) {
+    return NextResponse.json(
+      { success: false, message: "Invalid warehouse ID." },
+      { status: 400 }
+    );
+  }
+
+  if (user.role === "ADMIN") return null;
+
+  const result = await pool.query(
+    `
+      SELECT 1
+      FROM user_warehouse_access uwa
+      JOIN warehouses w ON w.id = uwa.warehouse_id
+      WHERE uwa.user_id = $1
+        AND uwa.warehouse_id = $2
+        AND w.is_active = TRUE
+      LIMIT 1
+    `,
+    [user.id, warehouseId]
+  );
+
+  if (result.rowCount === 0) {
+    return NextResponse.json(
+      { success: false, message: "You do not have access to this warehouse." },
+      { status: 403 }
+    );
+  }
+
+  return null;
+}
+
+
+
+============================================================
+FILE: src\app\api\auth\login\route.js
+============================================================
+import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
+import { SignJWT } from "jose";
+import { createHash } from "crypto";
+import pool from "@/lib/db";
+
+const COOKIE_NAME = "tyre_session";
+const SESSION_DAYS = 7;
+
+function hashToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function POST(request) {
+  let client;
+  let transactionStarted = false;
+
+  try {
+    const body = await request.json();
+
+    const email = String(body.email || "").trim().toLowerCase();
+    const password = String(body.password || "");
+
+    if (!email || !password) {
+      return NextResponse.json(
+        { success: false, message: "Enter your email and password." },
+        { status: 400 }
+      );
+    }
+
+    const secretValue = process.env.AUTH_SECRET;
+
+    if (!secretValue) {
+      throw new Error("AUTH_SECRET is not configured.");
+    }
+
+    client = await pool.connect();
+
+    const result = await client.query(
+      `SELECT
+        u.id,
+        u.full_name,
+        u.email,
+        u.password_hash,
+        u.status,
+        r.name AS role_name
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       WHERE u.email = $1
+       LIMIT 1`,
+      [email]
+    );
+
+    if (!result.rowCount) {
+      return NextResponse.json(
+        { success: false, message: "Invalid email or password." },
+        { status: 401 }
+      );
+    }
+
+    const user = result.rows[0];
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user.password_hash
+    );
+
+    if (!passwordMatches) {
+      return NextResponse.json(
+        { success: false, message: "Invalid email or password." },
+        { status: 401 }
+      );
+    }
+
+    if (user.status === "PENDING") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Your registration is awaiting Administrator approval.",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (user.status !== "ACTIVE") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Your account is not active. Contact your Administrator.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const secret = new TextEncoder().encode(secretValue);
+    const expiresAt = new Date(
+      Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000
+    );
+
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject(String(user.id))
+      .setIssuedAt()
+      .setExpirationTime("7d")
+      .sign(secret);
+
+    const tokenHash = hashToken(token);
+
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    await client.query(
+      `INSERT INTO user_sessions (user_id, token_hash, expires_at)
+       VALUES ($1, $2, $3)`,
+      [user.id, tokenHash, expiresAt]
+    );
+
+    await client.query(
+      `UPDATE users
+       SET last_login_at = NOW(), updated_at = NOW()
+       WHERE id = $1`,
+      [user.id]
+    );
+
+    await client.query(
+      `INSERT INTO audit_logs (
+        user_id,
+        action,
+        entity_type,
+        entity_id,
+        details,
+        user_agent
+      )
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+      [
+        user.id,
+        "USER_LOGIN",
+        "users",
+        String(user.id),
+        JSON.stringify({ role: user.role_name }),
+        request.headers.get("user-agent"),
+      ]
+    );
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    const response = NextResponse.json({
+      success: true,
+      message: "Login successful.",
+      user: {
+        id: user.id,
+        fullName: user.full_name,
+        email: user.email,
+        role: user.role_name,
+      },
+    });
+
+    response.cookies.set(COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      expires: expiresAt,
+    });
+
+    return response;
+  } catch (error) {
+    if (client && transactionStarted) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("Login error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to log in. Please try again." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+============================================================
+FILE: src\app\api\auth\logout\route.js
+============================================================
+import { NextResponse } from "next/server";
+import { createHash } from "crypto";
+import pool from "@/lib/db";
+
+const COOKIE_NAME = "tyre_session";
+
+function hashToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function POST(request) {
+  let client;
+
+  try {
+    const token = request.cookies.get(COOKIE_NAME)?.value;
+
+    if (token) {
+      const tokenHash = hashToken(token);
+
+      client = await pool.connect();
+      await client.query("BEGIN");
+
+      const result = await client.query(
+        `UPDATE user_sessions
+         SET revoked_at = NOW()
+         WHERE token_hash = $1
+           AND revoked_at IS NULL
+         RETURNING user_id`,
+        [tokenHash]
+      );
+
+      if (result.rowCount > 0) {
+        await client.query(
+          `INSERT INTO audit_logs (
+            user_id,
+            action,
+            entity_type,
+            entity_id,
+            details,
+            user_agent
+          )
+          VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+          [
+            result.rows[0].user_id,
+            "USER_LOGOUT",
+            "users",
+            String(result.rows[0].user_id),
+            JSON.stringify({ method: "USER_LOGOUT" }),
+            request.headers.get("user-agent"),
+          ]
+        );
+      }
+
+      await client.query("COMMIT");
+    }
+
+    const response = NextResponse.json({
+      success: true,
+      message: "Logged out successfully.",
+    });
+
+    response.cookies.set(COOKIE_NAME, "", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+    });
+
+    return response;
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("Logout error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to log out." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+============================================================
+FILE: src\app\api\auth\register\route.js
+============================================================
+import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
+import pool from "@/lib/db";
+
+// Public registration options.
+// Before the first account exists, only ADMIN is available.
+// Afterwards, ADMIN is excluded from public registration.
+export async function GET() {
+  try {
+    const usersResult = await pool.query(
+      "SELECT EXISTS (SELECT 1 FROM users) AS has_users"
+    );
+
+    const hasUsers = usersResult.rows[0].has_users;
+
+    const rolesResult = await pool.query(
+      `SELECT id, name, description
+       FROM roles
+       WHERE ($1::boolean = FALSE AND name = 'ADMIN')
+          OR ($1::boolean = TRUE AND name <> 'ADMIN')
+       ORDER BY
+         CASE
+           WHEN name = 'MANAGER' THEN 0
+           WHEN name = 'EMPLOYEE' THEN 1
+           ELSE 2
+         END,
+         name`,
+      [hasUsers]
+    );
+
+    return NextResponse.json({
+      success: true,
+      isFirstRegistration: !hasUsers,
+      roles: rolesResult.rows,
+    });
+  } catch (error) {
+    console.error("Registration roles error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to load registration roles." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  let client;
+  let transactionStarted = false;
+
+  try {
+    const body = await request.json();
+
+    const fullName = String(body.fullName || "").trim();
+    const email = String(body.email || "").trim().toLowerCase();
+    const password = String(body.password || "");
+    const phone = String(body.phone || "").trim() || null;
+    const accountType = String(body.accountType || "").trim().toUpperCase();
+
+    if (fullName.length < 2 || fullName.length > 150) {
+      return NextResponse.json(
+        { success: false, message: "Enter a valid full name." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      email.length > 255 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Enter a valid email address." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      password.length < 10 ||
+      Buffer.byteLength(password, "utf8") > 72
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Password must be at least 10 characters and no more than 72 bytes.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (phone && phone.length > 30) {
+      return NextResponse.json(
+        { success: false, message: "Phone number is too long." },
+        { status: 400 }
+      );
+    }
+
+    if (!accountType || accountType.length > 50) {
+      return NextResponse.json(
+        { success: false, message: "Select a valid account type." },
+        { status: 400 }
+      );
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    client = await pool.connect();
+
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    // Serialize first-account creation to prevent multiple first Admins.
+    await client.query(
+      "SELECT pg_advisory_xact_lock($1)",
+      [73918264]
+    );
+
+    const existingUsers = await client.query(
+      "SELECT id FROM users LIMIT 1"
+    );
+
+    const isFirstUser = existingUsers.rowCount === 0;
+
+    if (isFirstUser && accountType !== "ADMIN") {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "The first account must be an Administrator.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!isFirstUser && accountType === "ADMIN") {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Additional Administrator accounts must be created through Admin approval.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const requestedRoleResult = await client.query(
+      `SELECT id, name
+       FROM roles
+       WHERE name = $1
+       LIMIT 1`,
+      [accountType]
+    );
+
+    if (!requestedRoleResult.rowCount) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        { success: false, message: "The selected role does not exist." },
+        { status: 400 }
+      );
+    }
+
+    const requestedRole = requestedRoleResult.rows[0];
+
+    if (!isFirstUser && requestedRole.name === "ADMIN") {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        { success: false, message: "Administrator cannot be requested through public registration." },
+        { status: 403 }
+      );
+    }
+
+    let assignedRoleId = requestedRole.id;
+    let status = "ACTIVE";
+
+    if (!isFirstUser) {
+      const employeeRole = await client.query(
+        "SELECT id FROM roles WHERE name = 'EMPLOYEE' LIMIT 1"
+      );
+
+      if (!employeeRole.rowCount) {
+        throw new Error("EMPLOYEE role is missing from the database.");
+      }
+
+      // Pending accounts receive only the basic Employee role until approval.
+      assignedRoleId = employeeRole.rows[0].id;
+      status = "PENDING";
+    }
+
+    const userResult = await client.query(
+      `INSERT INTO users (
+        full_name,
+        email,
+        password_hash,
+        role_id,
+        requested_role_id,
+        phone,
+        status,
+        is_first_admin
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING id, full_name, email, status, is_first_admin, created_at`,
+      [
+        fullName,
+        email,
+        passwordHash,
+        assignedRoleId,
+        requestedRole.id,
+        phone,
+        status,
+        isFirstUser,
+      ]
+    );
+
+    const user = userResult.rows[0];
+
+    await client.query(
+      `INSERT INTO audit_logs (
+        user_id,
+        action,
+        entity_type,
+        entity_id,
+        details,
+        user_agent
+      )
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+      [
+        user.id,
+        isFirstUser ? "FIRST_ADMIN_REGISTERED" : "USER_REGISTRATION_PENDING",
+        "users",
+        String(user.id),
+        JSON.stringify({
+          requested_role: requestedRole.name,
+          registration_type: isFirstUser ? "FIRST_ADMIN" : "PENDING_APPROVAL",
+        }),
+        request.headers.get("user-agent"),
+      ]
+    );
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: isFirstUser
+          ? "Administrator account created successfully. You can now log in."
+          : "Registration submitted successfully. Please wait for Admin approval before logging in.",
+        user,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client && transactionStarted) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "An account with this email already exists.",
+        },
+        { status: 409 }
+      );
+    }
+
+    console.error("Registration error:", error.message);
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Unable to create account. Please try again.",
+      },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\inventory\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+import { getAccessibleWarehouseIds } from "@/lib/warehouse-access";
+
+function normalizeTags(value) {
+  const values = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : [];
+
+  return [...new Set(
+    values
+      .map((tag) => String(tag).trim())
+      .filter(Boolean)
+  )].slice(0, 100);
+}
+
+function normalizeAttributes(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const attributes = {};
+
+  for (const [key, rawValue] of Object.entries(value)) {
+    const name = String(key).trim();
+    const attributeValue = Array.isArray(rawValue)
+      ? rawValue.map((item) => String(item).trim()).filter(Boolean).join(", ")
+      : String(rawValue ?? "").trim();
+
+    if (!name || name.length > 150 || attributeValue.length > 2000) {
+      return null;
+    }
+
+    if (attributeValue) {
+      attributes[name] = attributeValue;
+    }
+  }
+
+  return attributes;
+}
+
+function validateImageUrl(value) {
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return undefined;
+    }
+
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export async function GET(request) {
+  try {
+    const access = await requirePermission("inventory", "view");
+    if (access.response) return access.response;
+
+    const { searchParams } = new URL(request.url);
+
+    const search = String(searchParams.get("search") || "").trim();
+    const status = String(searchParams.get("status") || "ACTIVE").toUpperCase();
+
+    const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Number.parseInt(searchParams.get("limit") || "20", 10) || 20)
+    );
+    const offset = (page - 1) * limit;
+
+    if (!["ACTIVE", "INACTIVE", "ALL"].includes(status)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid product status filter." },
+        { status: 400 }
+      );
+    }
+
+    const warehouseIds = await getAccessibleWarehouseIds(access.user);
+
+    const values = [
+      `%${search}%`,
+      status,
+      warehouseIds,
+      limit,
+      offset,
+    ];
+
+    const whereClause = `
+      WHERE (
+        $1 = '%%'
+        OR p.sku ILIKE $1
+        OR p.name ILIKE $1
+        OR COALESCE(p.brand, '') ILIKE $1
+        OR COALESCE(p.category, '') ILIKE $1
+      )
+      AND (
+        $2 = 'ALL'
+        OR ($2 = 'ACTIVE' AND p.is_active = TRUE)
+        OR ($2 = 'INACTIVE' AND p.is_active = FALSE)
+      )
+    `;
+
+    const [productsResult, countResult] = await Promise.all([
+      pool.query(
+        `
+          SELECT
+            p.id,
+            p.sku,
+            p.name,
+            p.description,
+            p.regular_price,
+            p.currency,
+            p.brand,
+            p.category,
+            p.tags,
+            p.image_url,
+            p.attributes,
+            p.is_active,
+            p.created_at,
+            p.updated_at,
+            COALESCE(stock.total_on_hand, 0) AS total_on_hand,
+            COALESCE(stock.total_reserved, 0) AS total_reserved,
+            COALESCE(stock.total_available, 0) AS total_available
+          FROM inventory_products p
+          LEFT JOIN LATERAL (
+            SELECT
+              SUM(s.quantity_on_hand) AS total_on_hand,
+              SUM(s.quantity_reserved) AS total_reserved,
+              SUM(s.quantity_available) AS total_available
+            FROM inventory_stock s
+            WHERE s.product_id = p.id
+              AND ($3::bigint[] IS NULL OR s.warehouse_id = ANY($3::bigint[]))
+          ) stock ON TRUE
+          ${whereClause}
+          ORDER BY p.id DESC
+          LIMIT $4 OFFSET $5
+        `,
+        values
+      ),
+      pool.query(
+        `
+          SELECT COUNT(*)::int AS total
+          FROM inventory_products p
+          ${whereClause}
+        `,
+        values.slice(0, 2)
+      ),
+    ]);
+
+    const total = countResult.rows[0]?.total || 0;
+
+    return NextResponse.json({
+      success: true,
+      products: productsResult.rows,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error("Inventory GET error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to load inventory products." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  let client;
+
+  try {
+    const access = await requirePermission("inventory", "create");
+    if (access.response) return access.response;
+
+    const body = await request.json();
+
+    const sku = String(body.sku || "").trim();
+    const name = String(body.name || "").trim();
+    const description = String(body.description || "").trim();
+    const brand = String(body.brand || "").trim();
+    const category = String(body.category || "").trim();
+
+    const priceText = String(body.regularPrice ?? "").trim();
+    const regularPrice = Number(priceText);
+
+    if (!sku || sku.length > 80) {
+      return NextResponse.json(
+        { success: false, message: "SKU is required and must be at most 80 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (!name || name.length > 300) {
+      return NextResponse.json(
+        { success: false, message: "Product name is required and must be at most 300 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      !priceText ||
+      !/^\d{1,12}(\.\d{1,2})?$/.test(priceText) ||
+      !Number.isFinite(regularPrice) ||
+      regularPrice < 0
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Enter a valid non-negative price with up to 2 decimal places." },
+        { status: 400 }
+      );
+    }
+
+    if (brand.length > 150 || category.length > 150) {
+      return NextResponse.json(
+        { success: false, message: "Brand and category must be at most 150 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (description.length > 20000) {
+      return NextResponse.json(
+        { success: false, message: "Description is too long." },
+        { status: 400 }
+      );
+    }
+
+    const tags = normalizeTags(body.tags);
+    const attributes = normalizeAttributes(body.attributes);
+
+    if (!attributes) {
+      return NextResponse.json(
+        { success: false, message: "Attributes must be a valid object with valid names and values." },
+        { status: 400 }
+      );
+    }
+
+    const imageUrl = validateImageUrl(String(body.imageUrl || "").trim());
+
+    if (imageUrl === undefined) {
+      return NextResponse.json(
+        { success: false, message: "Image must be a valid HTTP or HTTPS URL." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const result = await client.query(
+      `
+        INSERT INTO inventory_products (
+          sku,
+          name,
+          description,
+          regular_price,
+          currency,
+          brand,
+          category,
+          tags,
+          image_url,
+          attributes,
+          created_by,
+          updated_by
+        )
+        VALUES ($1, $2, $3, $4, 'USD', $5, $6, $7, $8, $9::jsonb, $10, $10)
+        RETURNING *
+      `,
+      [
+        sku,
+        name,
+        description || null,
+        regularPrice,
+        brand || null,
+        category || null,
+        tags,
+        imageUrl,
+        JSON.stringify(attributes),
+        access.user.id,
+      ]
+    );
+
+    const product = result.rows[0];
+
+    await client.query(
+      `
+        INSERT INTO inventory_product_history (
+          product_id,
+          sku,
+          action,
+          after_data,
+          created_by,
+          notes
+        )
+        VALUES ($1, $2, 'CREATED', $3::jsonb, $4, $5)
+      `,
+      [
+        product.id,
+        product.sku,
+        JSON.stringify(product),
+        access.user.id,
+        "Product created manually.",
+      ]
+    );
+
+    await client.query(
+      `
+        INSERT INTO audit_logs (
+          user_id,
+          action,
+          entity_type,
+          entity_id,
+          details
+        )
+        VALUES ($1, 'INVENTORY_PRODUCT_CREATED', 'inventory_product', $2, $3::jsonb)
+      `,
+      [
+        access.user.id,
+        product.id,
+        JSON.stringify({ sku: product.sku, name: product.name }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: "Product created successfully.",
+        product,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "This SKU already exists. Each product must have a unique SKU." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Inventory POST error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to create product." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\inventory\[id]\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+function normalizeTags(value) {
+  const values = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : [];
+
+  return [...new Set(
+    values.map((tag) => String(tag).trim()).filter(Boolean)
+  )].slice(0, 100);
+}
+
+function normalizeAttributes(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const attributes = {};
+
+  for (const [key, rawValue] of Object.entries(value)) {
+    const name = String(key).trim();
+    const attributeValue = Array.isArray(rawValue)
+      ? rawValue.map((item) => String(item).trim()).filter(Boolean).join(", ")
+      : String(rawValue ?? "").trim();
+
+    if (!name || name.length > 150 || attributeValue.length > 2000) {
+      return null;
+    }
+
+    if (attributeValue) attributes[name] = attributeValue;
+  }
+
+  return attributes;
+}
+
+function normalizeImageUrl(value) {
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return undefined;
+    }
+
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function validPrice(value) {
+  const text = String(value ?? "").trim();
+
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(text)) return false;
+
+  const number = Number(text);
+  return Number.isFinite(number) && number >= 0;
+}
+
+export async function GET(request, { params }) {
+  try {
+    const access = await requirePermission("inventory", "view");
+    if (access.response) return access.response;
+
+    const { id } = await params;
+
+    if (!/^\d+$/.test(String(id))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid product ID." },
+        { status: 400 }
+      );
+    }
+
+    const result = await pool.query(
+      `
+        SELECT *
+        FROM inventory_products
+        WHERE id = $1
+        LIMIT 1
+      `,
+      [id]
+    );
+
+    if (!result.rowCount) {
+      return NextResponse.json(
+        { success: false, message: "Product not found." },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      product: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Inventory product GET error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to load product." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(request, { params }) {
+  let client;
+
+  try {
+    const access = await requirePermission("inventory", "update");
+    if (access.response) return access.response;
+
+    const { id } = await params;
+
+    if (!/^\d+$/.test(String(id))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid product ID." },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const existingResult = await client.query(
+      `SELECT * FROM inventory_products WHERE id = $1 FOR UPDATE`,
+      [id]
+    );
+
+    if (!existingResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Product not found." },
+        { status: 404 }
+      );
+    }
+
+    const existing = existingResult.rows[0];
+
+    const sku = body.sku !== undefined
+      ? String(body.sku).trim()
+      : existing.sku;
+
+    const name = body.name !== undefined
+      ? String(body.name).trim()
+      : existing.name;
+
+    const description = body.description !== undefined
+      ? String(body.description).trim()
+      : existing.description || "";
+
+    const brand = body.brand !== undefined
+      ? String(body.brand).trim()
+      : existing.brand || "";
+
+    const category = body.category !== undefined
+      ? String(body.category).trim()
+      : existing.category || "";
+
+    const price = body.regularPrice !== undefined
+      ? body.regularPrice
+      : existing.regular_price;
+
+    const regularPrice = Number(price);
+
+    if (!sku || sku.length > 80) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "SKU is required and must be at most 80 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (!name || name.length > 300) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Product name is required and must be at most 300 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (!validPrice(price)) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Enter a valid non-negative price with up to 2 decimal places." },
+        { status: 400 }
+      );
+    }
+
+    if (brand.length > 150 || category.length > 150 || description.length > 20000) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "One or more product fields exceed their allowed length." },
+        { status: 400 }
+      );
+    }
+
+    const tags = body.tags !== undefined
+      ? normalizeTags(body.tags)
+      : existing.tags;
+
+    const attributes = body.attributes !== undefined
+      ? normalizeAttributes(body.attributes)
+      : existing.attributes;
+
+    if (!attributes) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Attributes must be a valid object." },
+        { status: 400 }
+      );
+    }
+
+    const imageUrl = body.imageUrl !== undefined
+      ? normalizeImageUrl(String(body.imageUrl || "").trim())
+      : existing.image_url;
+
+    if (imageUrl === undefined) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Image must be a valid HTTP or HTTPS URL." },
+        { status: 400 }
+      );
+    }
+
+    const isActive = body.isActive !== undefined
+      ? body.isActive
+      : existing.is_active;
+
+    if (typeof isActive !== "boolean") {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Invalid product status." },
+        { status: 400 }
+      );
+    }
+
+    const result = await client.query(
+      `
+        UPDATE inventory_products
+        SET
+          sku = $1,
+          name = $2,
+          description = $3,
+          regular_price = $4,
+          brand = $5,
+          category = $6,
+          tags = $7,
+          image_url = $8,
+          attributes = $9::jsonb,
+          is_active = $10,
+          updated_by = $11,
+          updated_at = NOW()
+        WHERE id = $12
+        RETURNING *
+      `,
+      [
+        sku,
+        name,
+        description || null,
+        regularPrice,
+        brand || null,
+        category || null,
+        tags,
+        imageUrl,
+        JSON.stringify(attributes),
+        isActive,
+        access.user.id,
+        id,
+      ]
+    );
+
+    const product = result.rows[0];
+
+    const action = existing.is_active === product.is_active
+      ? "UPDATED"
+      : product.is_active
+        ? "RESTORED"
+        : "ARCHIVED";
+
+    await client.query(
+      `
+        INSERT INTO inventory_product_history (
+          product_id,
+          sku,
+          action,
+          before_data,
+          after_data,
+          created_by,
+          notes
+        )
+        VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7)
+      `,
+      [
+        product.id,
+        product.sku,
+        action,
+        JSON.stringify(existing),
+        JSON.stringify(product),
+        access.user.id,
+        action === "ARCHIVED"
+          ? "Product archived."
+          : action === "RESTORED"
+            ? "Product restored."
+            : "Product details updated.",
+      ]
+    );
+
+    await client.query(
+      `
+        INSERT INTO audit_logs (
+          user_id,
+          action,
+          entity_type,
+          entity_id,
+          details
+        )
+        VALUES ($1, $2, 'inventory_product', $3, $4::jsonb)
+      `,
+      [
+        access.user.id,
+        `INVENTORY_PRODUCT_${action}`,
+        product.id,
+        JSON.stringify({
+          sku: product.sku,
+          name: product.name,
+          is_active: product.is_active,
+        }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: action === "ARCHIVED"
+        ? "Product archived successfully."
+        : action === "RESTORED"
+          ? "Product restored successfully."
+          : "Product updated successfully.",
+      product,
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "This SKU already exists." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Inventory product PATCH error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to update product." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+export async function DELETE(request, { params }) {
+  let client;
+
+  try {
+    const access = await requirePermission("inventory", "delete");
+    if (access.response) return access.response;
+
+    const { id } = await params;
+
+    if (!/^\d+$/.test(String(id))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid product ID." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const existingResult = await client.query(
+      "SELECT * FROM inventory_products WHERE id = $1 FOR UPDATE",
+      [id]
+    );
+
+    if (!existingResult.rowCount) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Product not found." },
+        { status: 404 }
+      );
+    }
+
+    const existing = existingResult.rows[0];
+
+    if (!existing.is_active) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Product is already archived." },
+        { status: 409 }
+      );
+    }
+
+    const result = await client.query(
+      `UPDATE inventory_products
+       SET is_active = FALSE, updated_by = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING *`,
+      [access.user.id, id]
+    );
+
+    const product = result.rows[0];
+
+    await client.query(
+      `INSERT INTO inventory_product_history
+       (product_id, sku, action, before_data, after_data, created_by, notes)
+       VALUES ($1, $2, 'ARCHIVED', $3::jsonb, $4::jsonb, $5, $6)`,
+      [
+        product.id,
+        product.sku,
+        JSON.stringify(existing),
+        JSON.stringify(product),
+        access.user.id,
+        "Product archived from inventory catalogue.",
+      ]
+    );
+
+    await client.query(
+      `INSERT INTO audit_logs
+       (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'INVENTORY_PRODUCT_ARCHIVED', 'inventory_product', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        product.id,
+        JSON.stringify({ sku: product.sku, name: product.name }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: "Product archived successfully.",
+      product,
+    });
+  } catch (error) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+    console.error("Inventory product DELETE error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to archive product." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\inventory\import\route.js
+============================================================
+import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+function normalizeTags(value) {
+  const values = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : [];
+
+  return [...new Set(
+    values.map((tag) => String(tag).trim()).filter(Boolean)
+  )].slice(0, 100);
+}
+
+function normalizeAttributes(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const result = {};
+
+  for (const [key, rawValue] of Object.entries(value)) {
+    const name = String(key).trim();
+    const attributeValue = Array.isArray(rawValue)
+      ? rawValue.map((item) => String(item).trim()).filter(Boolean).join(", ")
+      : String(rawValue ?? "").trim();
+
+    if (!name || name.length > 150 || attributeValue.length > 2000) {
+      return null;
+    }
+
+    if (attributeValue) result[name] = attributeValue;
+  }
+
+  return result;
+}
+
+function validImageUrl(value) {
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return undefined;
+    }
+
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function validateRow(row, index) {
+  const sku = String(row.sku || "").trim();
+  const name = String(row.name || "").trim();
+  const priceText = String(row.regularPrice ?? "").trim();
+  const regularPrice = Number(priceText);
+  const description = String(row.description || "").trim();
+  const brand = String(row.brand || "").trim();
+  const category = String(row.category || "").trim();
+
+  const errors = [];
+
+  if (!sku || sku.length > 80) {
+    errors.push("SKU is required and must be at most 80 characters.");
+  }
+
+  if (!name || name.length > 300) {
+    errors.push("Name is required and must be at most 300 characters.");
+  }
+
+  if (
+    !priceText ||
+    !/^\d{1,12}(\.\d{1,2})?$/.test(priceText) ||
+    !Number.isFinite(regularPrice) ||
+    regularPrice < 0
+  ) {
+    errors.push("Regular Price must be a valid non-negative number with up to 2 decimal places.");
+  }
+
+  if (description.length > 20000) {
+    errors.push("Description is too long.");
+  }
+
+  if (brand.length > 150 || category.length > 150) {
+    errors.push("Brand and Category must be at most 150 characters.");
+  }
+
+  const attributes = normalizeAttributes(row.attributes || {});
+
+  if (!attributes) {
+    errors.push("Invalid product attributes.");
+  }
+
+  const imageUrl = validImageUrl(String(row.imageUrl || "").trim());
+
+  if (imageUrl === undefined) {
+    errors.push("Image must be a valid HTTP or HTTPS URL.");
+  }
+
+  return {
+    index: index + 1,
+    sku,
+    name,
+    regularPrice,
+    description,
+    brand,
+    category,
+    tags: normalizeTags(row.tags),
+    imageUrl,
+    attributes: attributes || {},
+    errors,
+  };
+}
+
+export async function POST(request) {
+  let client;
+
+  try {
+    const access = await requirePermission("inventory", "create");
+    if (access.response) return access.response;
+
+    const body = await request.json();
+    const rows = body.rows;
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return NextResponse.json(
+        { success: false, message: "No product rows were provided." },
+        { status: 400 }
+      );
+    }
+
+    if (rows.length > 1000) {
+      return NextResponse.json(
+        { success: false, message: "Maximum 1,000 products can be imported in one batch." },
+        { status: 400 }
+      );
+    }
+
+    const validated = rows.map((row, index) =>
+      validateRow(row || {}, index)
+    );
+
+    const skuMap = new Map();
+
+    for (const row of validated) {
+      const key = row.sku.toLowerCase();
+
+      if (!key) continue;
+
+      if (skuMap.has(key)) {
+        row.errors.push("Duplicate SKU inside this Excel file.");
+        skuMap.get(key).errors.push("Duplicate SKU inside this Excel file.");
+      } else {
+        skuMap.set(key, row);
+      }
+    }
+
+    const invalidRows = validated.filter((row) => row.errors.length > 0);
+
+    if (invalidRows.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Please correct the invalid rows before importing.",
+          totalRows: rows.length,
+          validRows: rows.length - invalidRows.length,
+          invalidRows,
+        },
+        { status: 400 }
+      );
+    }
+
+    const skuValues = validated.map((row) => row.sku.toLowerCase());
+
+    const existingResult = await pool.query(
+      `
+        SELECT sku
+        FROM inventory_products
+        WHERE lower(trim(sku)) = ANY($1::text[])
+      `,
+      [skuValues]
+    );
+
+    if (existingResult.rowCount > 0) {
+      const existingSkus = new Set(
+        existingResult.rows.map((row) => row.sku.toLowerCase())
+      );
+
+      const duplicates = validated
+        .filter((row) => existingSkus.has(row.sku.toLowerCase()))
+        .map((row) => ({
+          row: row.index,
+          sku: row.sku,
+          error: "This SKU already exists in inventory.",
+        }));
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Some SKUs already exist. No products were imported.",
+          duplicates,
+        },
+        { status: 409 }
+      );
+    }
+
+    const batchId = randomUUID();
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const importedProducts = [];
+
+    for (const row of validated) {
+      const result = await client.query(
+        `
+          INSERT INTO inventory_products (
+            sku,
+            name,
+            description,
+            regular_price,
+            currency,
+            brand,
+            category,
+            tags,
+            image_url,
+            attributes,
+            created_by,
+            updated_by
+          )
+          VALUES ($1, $2, $3, $4, 'USD', $5, $6, $7, $8, $9::jsonb, $10, $10)
+          RETURNING *
+        `,
+        [
+          row.sku,
+          row.name,
+          row.description || null,
+          row.regularPrice,
+          row.brand || null,
+          row.category || null,
+          row.tags,
+          row.imageUrl,
+          JSON.stringify(row.attributes),
+          access.user.id,
+        ]
+      );
+
+      const product = result.rows[0];
+      importedProducts.push(product);
+
+      await client.query(
+        `
+          INSERT INTO inventory_product_history (
+            product_id,
+            sku,
+            action,
+            after_data,
+            import_batch_id,
+            created_by,
+            notes
+          )
+          VALUES ($1, $2, 'IMPORTED', $3::jsonb, $4, $5, $6)
+        `,
+        [
+          product.id,
+          product.sku,
+          JSON.stringify(product),
+          batchId,
+          access.user.id,
+          "Product imported from Excel/CSV.",
+        ]
+      );
+    }
+
+    await client.query(
+      `
+        INSERT INTO audit_logs (
+          user_id,
+          action,
+          entity_type,
+          entity_id,
+          details
+        )
+        VALUES ($1, 'INVENTORY_PRODUCTS_IMPORTED', 'inventory_import', NULL, $2::jsonb)
+      `,
+      [
+        access.user.id,
+        JSON.stringify({
+          batchId,
+          importedCount: importedProducts.length,
+          currency: "USD",
+        }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: `${importedProducts.length} products imported successfully.`,
+        batchId,
+        importedCount: importedProducts.length,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "An SKU already exists. No products were imported. Check the file and try again.",
+        },
+        { status: 409 }
+      );
+    }
+
+    console.error("Inventory import error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to import products." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+============================================================
+FILE: src\app\api\roles\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+async function requireAdmin(action = "view") {
+  const access = await requirePermission("settings", action);
+
+  if (access.response) {
+    return {
+      error:
+        access.response.status === 401
+          ? "Authentication required."
+          : "You do not have permission to perform this action.",
+      status: access.response.status,
+    };
+  }
+
+  if (access.user.role !== "ADMIN") {
+    return { error: "Administrator access required.", status: 403 };
+  }
+
+  return { user: access.user };
+}
+function validRoleName(name) {
+  return (
+    typeof name === "string" &&
+    /^[A-Z][A-Z0-9_]{1,49}$/.test(name)
+  );
+}
+
+export async function GET() {
+  try {
+    const access = await requireAdmin("view");
+
+    if (access.error) {
+      return NextResponse.json(
+        { success: false, message: access.error },
+        { status: access.status }
+      );
+    }
+
+    const [rolesResult, modulesResult, permissionsResult, assignmentsResult] =
+      await Promise.all([
+        pool.query(
+          `SELECT id, name, description, is_system, created_at
+           FROM roles
+           ORDER BY
+             CASE WHEN name = 'ADMIN' THEN 0
+                  WHEN name = 'MANAGER' THEN 1
+                  WHEN name = 'EMPLOYEE' THEN 2
+                  ELSE 3 END,
+             name`
+        ),
+        pool.query(
+          `SELECT id, module_key, name, description
+           FROM modules
+           ORDER BY id`
+        ),
+        pool.query(
+          `SELECT p.id, p.module_id, p.action, p.description,
+                  m.module_key, m.name AS module_name
+           FROM permissions p
+           JOIN modules m ON m.id = p.module_id
+           ORDER BY m.id, p.id`
+        ),
+        pool.query(
+          `SELECT role_id, permission_id
+           FROM role_permissions
+           ORDER BY role_id, permission_id`
+        ),
+      ]);
+
+    const rolePermissions = {};
+
+    for (const assignment of assignmentsResult.rows) {
+      const roleId = String(assignment.role_id);
+
+      if (!rolePermissions[roleId]) {
+        rolePermissions[roleId] = [];
+      }
+
+      rolePermissions[roleId].push(assignment.permission_id);
+    }
+
+    const roles = rolesResult.rows.map((role) => ({
+      ...role,
+      permissions: rolePermissions[String(role.id)] || [],
+    }));
+
+    return NextResponse.json({
+      success: true,
+      roles,
+      modules: modulesResult.rows,
+      permissions: permissionsResult.rows,
+    });
+  } catch (error) {
+    console.error("Get roles error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to retrieve roles." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  const access = await requireAdmin("manage");
+
+  if (access.error) {
+    return NextResponse.json(
+      { success: false, message: access.error },
+      { status: access.status }
+    );
+  }
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const name = String(body.name || "").trim().toUpperCase();
+    const description = String(body.description || "").trim();
+
+    if (!validRoleName(name)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Role name must be 2-50 characters, start with a letter, and contain only letters, numbers, or underscores.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (["ADMIN", "MANAGER", "EMPLOYEE"].includes(name)) {
+      return NextResponse.json(
+        { success: false, message: "This system role already exists." },
+        { status: 409 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const result = await client.query(
+      `INSERT INTO roles (name, description, is_system)
+       VALUES ($1, $2, FALSE)
+       RETURNING id, name, description, is_system, created_at`,
+      [name, description || null]
+    );
+
+    const role = result.rows[0];
+
+    await client.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'ROLE_CREATED', 'roles', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        String(role.id),
+        JSON.stringify({ name: role.name }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json(
+      { success: true, message: "Role created successfully.", role },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "A role with this name already exists." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Create role error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to create role." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+export async function PATCH(request) {
+  const access = await requireAdmin("manage");
+
+  if (access.error) {
+    return NextResponse.json(
+      { success: false, message: access.error },
+      { status: access.status }
+    );
+  }
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const roleId = Number(body.roleId);
+
+    if (!Number.isSafeInteger(roleId) || roleId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "A valid role ID is required." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      body.permissions !== undefined &&
+      (!Array.isArray(body.permissions) ||
+        body.permissions.some(
+          (id) => !Number.isSafeInteger(Number(id)) || Number(id) <= 0
+        ))
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Invalid permissions list." },
+        { status: 400 }
+      );
+    }
+
+    const permissionIds =
+      body.permissions === undefined
+        ? undefined
+        : [...new Set(body.permissions.map(Number))];
+
+    const name =
+      body.name === undefined
+        ? undefined
+        : String(body.name).trim().toUpperCase();
+
+    const description =
+      body.description === undefined
+        ? undefined
+        : String(body.description).trim();
+
+    if (name !== undefined && !validRoleName(name)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid role name." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const roleResult = await client.query(
+      `SELECT id, name, description, is_system
+       FROM roles
+       WHERE id = $1
+       FOR UPDATE`,
+      [roleId]
+    );
+
+    if (!roleResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Role not found." },
+        { status: 404 }
+      );
+    }
+
+    const role = roleResult.rows[0];
+
+    if (role.is_system && name !== undefined && name !== role.name) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "System role names cannot be changed." },
+        { status: 403 }
+      );
+    }
+
+    if (role.name === "ADMIN" && permissionIds !== undefined) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Admin permissions are protected." },
+        { status: 403 }
+      );
+    }
+
+    if (name !== undefined || description !== undefined) {
+      await client.query(
+        `UPDATE roles
+         SET name = COALESCE($2, name),
+             description = COALESCE($3, description)
+         WHERE id = $1`,
+        [roleId, name ?? null, description ?? null]
+      );
+    }
+
+    if (permissionIds !== undefined) {
+      const validPermissions = await client.query(
+        `SELECT id
+         FROM permissions
+         WHERE id = ANY($1::bigint[])`,
+        [permissionIds]
+      );
+
+      if (validPermissions.rowCount !== permissionIds.length) {
+        await client.query("ROLLBACK");
+
+        return NextResponse.json(
+          { success: false, message: "One or more permissions do not exist." },
+          { status: 400 }
+        );
+      }
+
+      await client.query(
+        "DELETE FROM role_permissions WHERE role_id = $1",
+        [roleId]
+      );
+
+      if (permissionIds.length > 0) {
+        await client.query(
+          `INSERT INTO role_permissions (role_id, permission_id)
+           SELECT $1, permission_id
+           FROM unnest($2::bigint[]) AS permission_id`,
+          [roleId, permissionIds]
+        );
+      }
+    }
+
+    await client.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'ROLE_UPDATED', 'roles', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        String(roleId),
+        JSON.stringify({
+          role: role.name,
+          name: name ?? role.name,
+          permissions_updated: permissionIds !== undefined,
+          permission_count: permissionIds?.length,
+        }),
+      ]
+    );
+
+    const updated = await client.query(
+      `SELECT id, name, description, is_system
+       FROM roles
+       WHERE id = $1`,
+      [roleId]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: "Role updated successfully.",
+      role: updated.rows[0],
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "A role with this name already exists." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Update role error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to update role." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+export async function DELETE(request) {
+  const access = await requireAdmin("manage");
+
+  if (access.error) {
+    return NextResponse.json(
+      { success: false, message: access.error },
+      { status: access.status }
+    );
+  }
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const roleId = Number(body.roleId);
+
+    if (!Number.isSafeInteger(roleId) || roleId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "A valid role ID is required." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const roleResult = await client.query(
+      `SELECT id, name, is_system
+       FROM roles
+       WHERE id = $1
+       FOR UPDATE`,
+      [roleId]
+    );
+
+    if (!roleResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Role not found." },
+        { status: 404 }
+      );
+    }
+
+    const role = roleResult.rows[0];
+
+    if (role.is_system) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "System roles cannot be deleted." },
+        { status: 403 }
+      );
+    }
+
+    const usersResult = await client.query(
+      `SELECT COUNT(*)::int AS total
+       FROM users
+       WHERE role_id = $1 OR requested_role_id = $1`,
+      [roleId]
+    );
+
+    if (usersResult.rows[0].total > 0) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "This role is assigned to users or pending registrations. Reassign those accounts before deleting it.",
+        },
+        { status: 409 }
+      );
+    }
+
+    await client.query("DELETE FROM roles WHERE id = $1", [roleId]);
+
+    await client.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'ROLE_DELETED', 'roles', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        String(roleId),
+        JSON.stringify({ name: role.name }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: "Role deleted successfully.",
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("Delete role error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to delete role." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\users\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+export async function GET() {
+  try {
+    const access = await requirePermission("users", "view");
+
+    if (access.response) return access.response;
+
+    const result = await pool.query(
+      `SELECT
+         u.id,
+         u.full_name,
+         u.email,
+         u.phone,
+         u.employee_code,
+         u.status,
+         u.is_first_admin,
+         u.created_at,
+         u.last_login_at,
+         r.name AS role,
+         requested_role.name AS requested_role
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       LEFT JOIN roles requested_role ON requested_role.id = u.requested_role_id
+       ORDER BY
+         CASE WHEN u.status = 'PENDING' THEN 0 ELSE 1 END,
+         u.created_at DESC`
+    );
+
+    return NextResponse.json({
+      success: true,
+      users: result.rows,
+    });
+  } catch (error) {
+    console.error("Get users error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to retrieve users." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  const access = await requirePermission("users", "approve");
+
+  if (access.response) return access.response;
+
+  let client;
+
+  try {
+    const body = await request.json();
+    const userId = Number(body.userId);
+    const decision = String(body.decision || "").toUpperCase();
+
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "A valid user ID is required." },
+        { status: 400 }
+      );
+    }
+
+    if (!["APPROVE", "REJECT"].includes(decision)) {
+      return NextResponse.json(
+        { success: false, message: "Decision must be APPROVE or REJECT." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const pendingResult = await client.query(
+      `SELECT
+         id,
+         full_name,
+         email,
+         role_id,
+         requested_role_id
+       FROM users
+       WHERE id = $1
+         AND status = 'PENDING'
+       FOR UPDATE`,
+      [userId]
+    );
+
+    if (!pendingResult.rowCount) {
+      await client.query("ROLLBACK");
+
+      return NextResponse.json(
+        { success: false, message: "Pending registration not found." },
+        { status: 404 }
+      );
+    }
+
+    const pendingUser = pendingResult.rows[0];
+
+    if (decision === "APPROVE") {
+      if (!pendingUser.requested_role_id) {
+        await client.query("ROLLBACK");
+
+        return NextResponse.json(
+          { success: false, message: "The requested role is missing." },
+          { status: 400 }
+        );
+      }
+
+      const roleResult = await client.query(
+        "SELECT id, name FROM roles WHERE id = $1",
+        [pendingUser.requested_role_id]
+      );
+
+      if (!roleResult.rowCount) {
+        await client.query("ROLLBACK");
+
+        return NextResponse.json(
+          { success: false, message: "The requested role no longer exists." },
+          { status: 400 }
+        );
+      }
+
+      await client.query(
+        `UPDATE users
+         SET role_id = requested_role_id,
+             status = 'ACTIVE',
+             approved_by = $2,
+             approved_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [userId, access.user.id]
+      );
+    } else {
+      await client.query(
+        `UPDATE users
+         SET status = 'REJECTED',
+             updated_at = NOW()
+         WHERE id = $1`,
+        [userId]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_logs (
+         user_id,
+         action,
+         entity_type,
+         entity_id,
+         details
+       )
+       VALUES ($1, $2, 'users', $3, $4::jsonb)`,
+      [
+        access.user.id,
+        decision === "APPROVE" ? "USER_REGISTRATION_APPROVED" : "USER_REGISTRATION_REJECTED",
+        String(userId),
+        JSON.stringify({
+          target_user: pendingUser.email,
+          requested_role_id: pendingUser.requested_role_id,
+          decision,
+        }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message:
+        decision === "APPROVE"
+          ? "Registration approved successfully."
+          : "Registration rejected successfully.",
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("User decision error:", error.message);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to process this registration." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\users\[id]\warehouses\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+async function authorizeAdmin(action) {
+  const access = await requirePermission("users", action);
+
+  if (access.response) {
+    return { response: access.response };
+  }
+
+  if (access.user.role !== "ADMIN") {
+    return {
+      response: NextResponse.json(
+        { success: false, message: "Administrator access required." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { user: access.user };
+}
+
+export async function GET(request, { params }) {
+  try {
+    const access = await authorizeAdmin("view");
+    if (access.response) return access.response;
+
+    const { id } = await params;
+
+    if (!/^\d+$/.test(String(id))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid user ID." },
+        { status: 400 }
+      );
+    }
+
+    const userResult = await pool.query(
+      `SELECT u.id, u.full_name, u.email, u.status, r.name AS role
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       WHERE u.id = $1`,
+      [id]
+    );
+
+    if (userResult.rowCount === 0) {
+      return NextResponse.json(
+        { success: false, message: "User not found." },
+        { status: 404 }
+      );
+    }
+
+    const result = await pool.query(
+      `SELECT w.id, w.name, w.code, w.is_active,
+              (uwa.user_id IS NOT NULL) AS assigned
+       FROM warehouses w
+       LEFT JOIN user_warehouse_access uwa
+         ON uwa.warehouse_id = w.id AND uwa.user_id = $1
+       ORDER BY w.name`,
+      [id]
+    );
+
+    return NextResponse.json({
+      success: true,
+      user: userResult.rows[0],
+      warehouses: result.rows,
+    });
+  } catch (error) {
+    console.error("User warehouse GET error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to load user warehouse access." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PUT(request, { params }) {
+  const access = await authorizeAdmin("update");
+  if (access.response) return access.response;
+
+  const { id } = await params;
+
+  if (!/^\d+$/.test(String(id))) {
+    return NextResponse.json(
+      { success: false, message: "Invalid user ID." },
+      { status: 400 }
+    );
+  }
+
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, message: "Invalid request body." },
+      { status: 400 }
+    );
+  }
+
+  const warehouseIds = body.warehouseIds;
+
+  if (
+    !Array.isArray(warehouseIds) ||
+    warehouseIds.some(
+      (value) => !/^\d+$/.test(String(value))
+    )
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "warehouseIds must be an array of valid warehouse IDs.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const ids = [...new Set(warehouseIds.map(String))];
+  let client;
+  let transactionStarted = false;
+
+  try {
+    client = await pool.connect();
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    const userResult = await client.query(
+      `SELECT u.id, r.name AS role
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       WHERE u.id = $1
+       FOR UPDATE OF u`,
+      [id]
+    );
+
+    if (userResult.rowCount === 0) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        { success: false, message: "User not found." },
+        { status: 404 }
+      );
+    }
+
+    if (userResult.rows[0].role === "ADMIN") {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Admin accounts automatically have access to all warehouses.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (ids.length > 0) {
+      const valid = await client.query(
+        `SELECT id
+         FROM warehouses
+         WHERE id = ANY($1::bigint[])
+           AND is_active = TRUE`,
+        [ids]
+      );
+
+      if (valid.rowCount !== ids.length) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+
+        return NextResponse.json(
+          {
+            success: false,
+            message: "One or more warehouses do not exist or are inactive.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    await client.query(
+      "DELETE FROM user_warehouse_access WHERE user_id = $1",
+      [id]
+    );
+
+    if (ids.length > 0) {
+      await client.query(
+        `INSERT INTO user_warehouse_access (user_id, warehouse_id)
+         SELECT $1, unnest($2::bigint[])`,
+        [id, ids]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_logs
+       (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'USER_WAREHOUSES_UPDATED', 'user', $2, $3)`,
+      [
+        access.user.id,
+        id,
+        JSON.stringify({ warehouseIds: ids }),
+      ]
+    );
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    return NextResponse.json({
+      success: true,
+      message: "User warehouse access updated successfully.",
+      warehouseIds: ids,
+    });
+  } catch (error) {
+    if (client && transactionStarted) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("User warehouse PUT error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to update warehouse assignments." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\warehouses\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+import { getAccessibleWarehouseIds } from "@/lib/warehouse-access";
+
+export async function GET() {
+  try {
+    const access = await requirePermission("warehouses", "view");
+    if (access.response) return access.response;
+
+    const warehouseIds = await getAccessibleWarehouseIds(access.user);
+
+    let result;
+
+    if (warehouseIds === null) {
+      result = await pool.query(
+        `SELECT id, name, code, address, is_active, created_at
+         FROM warehouses
+         ORDER BY id DESC`
+      );
+    } else {
+      result = await pool.query(
+        `SELECT w.id, w.name, w.code, w.address, w.is_active, w.created_at
+         FROM warehouses w
+         JOIN user_warehouse_access uwa ON uwa.warehouse_id = w.id
+         WHERE uwa.user_id = $1 AND w.is_active = TRUE
+         ORDER BY w.name`,
+        [access.user.id]
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      warehouses: result.rows,
+    });
+  } catch (error) {
+    console.error("Warehouses GET error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to load warehouses." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  try {
+    const access = await requirePermission("warehouses", "create");
+    if (access.response) return access.response;
+
+    const body = await request.json();
+    const name = String(body.name || "").trim();
+    const code = String(body.code || "").trim().toUpperCase();
+    const address = String(body.address || "").trim();
+
+    if (!name || name.length > 150) {
+      return NextResponse.json(
+        { success: false, message: "Warehouse name is required and must be at most 150 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (!/^[A-Z0-9_-]{2,30}$/.test(code)) {
+      return NextResponse.json(
+        { success: false, message: "Code must contain 2�30 letters, numbers, hyphens or underscores." },
+        { status: 400 }
+      );
+    }
+
+    const result = await pool.query(
+      `INSERT INTO warehouses (name, code, address)
+       VALUES ($1, $2, $3)
+       RETURNING id, name, code, address, is_active, created_at`,
+      [name, code, address || null]
+    );
+
+    const warehouse = result.rows[0];
+
+    await pool.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'WAREHOUSE_CREATED', 'warehouse', $2, $3)`,
+      [access.user.id, warehouse.id, JSON.stringify({ name, code })]
+    );
+
+    return NextResponse.json(
+      { success: true, message: "Warehouse created successfully.", warehouse },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "A warehouse with this code already exists." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Warehouses POST error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to create warehouse." },
+      { status: 500 }
+    );
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\warehouses\[id]\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+export async function PATCH(request, { params }) {
+  try {
+    const access = await requirePermission("warehouses", "update");
+    if (access.response) return access.response;
+
+    const { id } = await params;
+
+    if (!/^\d+$/.test(String(id))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid warehouse ID." },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+    const fields = [];
+    const values = [];
+
+    if (body.name !== undefined) {
+      const name = String(body.name).trim();
+      if (!name || name.length > 150) {
+        return NextResponse.json(
+          { success: false, message: "Invalid warehouse name." },
+          { status: 400 }
+        );
+      }
+      values.push(name);
+      fields.push(`name = $${values.length}`);
+    }
+
+    if (body.code !== undefined) {
+      const code = String(body.code).trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{2,30}$/.test(code)) {
+        return NextResponse.json(
+          { success: false, message: "Invalid warehouse code." },
+          { status: 400 }
+        );
+      }
+      values.push(code);
+      fields.push(`code = $${values.length}`);
+    }
+
+    if (body.address !== undefined) {
+      values.push(String(body.address).trim() || null);
+      fields.push(`address = $${values.length}`);
+    }
+
+    if (body.is_active !== undefined) {
+      if (typeof body.is_active !== "boolean") {
+        return NextResponse.json(
+          { success: false, message: "is_active must be true or false." },
+          { status: 400 }
+        );
+      }
+      values.push(body.is_active);
+      fields.push(`is_active = $${values.length}`);
+    }
+
+    if (fields.length === 0) {
+      return NextResponse.json(
+        { success: false, message: "No valid fields supplied." },
+        { status: 400 }
+      );
+    }
+
+    values.push(id);
+
+    const result = await pool.query(
+      `UPDATE warehouses
+       SET ${fields.join(", ")}
+       WHERE id = $${values.length}
+       RETURNING id, name, code, address, is_active, created_at`,
+      values
+    );
+
+    if (result.rowCount === 0) {
+      return NextResponse.json(
+        { success: false, message: "Warehouse not found." },
+        { status: 404 }
+      );
+    }
+
+    await pool.query(
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'WAREHOUSE_UPDATED', 'warehouse', $2, $3)`,
+      [access.user.id, id, JSON.stringify(body)]
+    );
+
+    return NextResponse.json({
+      success: true,
+      message: "Warehouse updated successfully.",
+      warehouse: result.rows[0],
+    });
+  } catch (error) {
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "That warehouse code is already in use." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Warehouse PATCH error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to update warehouse." },
+      { status: 500 }
+    );
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\warehouse-locations\route.js
+============================================================
+
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { authorizeWarehouseLocation } from "@/lib/warehouse-location-access";
+
+export async function GET(request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const warehouseId = searchParams.get("warehouseId");
+
+    if (!/^\d+$/.test(String(warehouseId || ""))) {
+      return NextResponse.json(
+        { success: false, message: "Select a valid warehouse." },
+        { status: 400 }
+      );
+    }
+
+    const access = await authorizeWarehouseLocation(warehouseId, "view");
+    if (access.response) return access.response;
+
+    const result = await pool.query(
+      `SELECT
+         r.id,
+         r.warehouse_id,
+         r.code,
+         r.name,
+         r.is_active,
+         r.created_at,
+         COALESCE(
+           jsonb_agg(
+             jsonb_build_object(
+               'id', b.id,
+               'rack_id', b.rack_id,
+               'code', b.code,
+               'name', b.name,
+               'is_active', b.is_active,
+               'created_at', b.created_at
+             ) ORDER BY b.code
+           ) FILTER (WHERE b.id IS NOT NULL),
+           '[]'::jsonb
+         ) AS bins
+       FROM warehouse_racks r
+       LEFT JOIN warehouse_bins b ON b.rack_id = r.id
+       WHERE r.warehouse_id = $1
+       GROUP BY r.id
+       ORDER BY r.code`,
+      [warehouseId]
+    );
+
+    return NextResponse.json({
+      success: true,
+      racks: result.rows,
+    });
+  } catch (error) {
+    console.error("Warehouse locations GET error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to load warehouse locations." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request) {
+  let client;
+
+  try {
+    const body = await request.json();
+    const warehouseId = String(body.warehouseId || "");
+    const code = String(body.code || "").trim().toUpperCase();
+    const name = String(body.name || "").trim();
+
+    if (!/^\d+$/.test(warehouseId)) {
+      return NextResponse.json(
+        { success: false, message: "Select a valid warehouse." },
+        { status: 400 }
+      );
+    }
+
+    if (!/^[A-Z0-9_-]{1,30}$/.test(code)) {
+      return NextResponse.json(
+        { success: false, message: "Rack code must contain 1–30 letters, numbers, hyphens or underscores." },
+        { status: 400 }
+      );
+    }
+
+    if (!name || name.length > 100) {
+      return NextResponse.json(
+        { success: false, message: "Rack name is required and must be at most 100 characters." },
+        { status: 400 }
+      );
+    }
+
+    const access = await authorizeWarehouseLocation(warehouseId, "create");
+    if (access.response) return access.response;
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const result = await client.query(
+      `INSERT INTO warehouse_racks (warehouse_id, code, name)
+       VALUES ($1, $2, $3)
+       RETURNING *`,
+      [warehouseId, code, name]
+    );
+
+    const rack = result.rows[0];
+
+    await client.query(
+      `INSERT INTO audit_logs
+       (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'WAREHOUSE_RACK_CREATED', 'warehouse_rack', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        rack.id,
+        JSON.stringify({ warehouse_id: warehouseId, code, name }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json(
+      { success: true, message: "Rack created successfully.", rack },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "This rack code already exists in the selected warehouse." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Warehouse rack POST error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to create rack." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\warehouse-locations\racks\[id]\route.js
+============================================================
+
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { authorizeWarehouseLocation } from "@/lib/warehouse-location-access";
+
+export async function PATCH(request, { params }) {
+  let client;
+
+  try {
+    const { id } = await params;
+
+    if (!/^\d+$/.test(String(id))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid rack ID." },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const existingResult = await client.query(
+      "SELECT * FROM warehouse_racks WHERE id = $1 FOR UPDATE",
+      [id]
+    );
+
+    if (!existingResult.rowCount) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Rack not found." },
+        { status: 404 }
+      );
+    }
+
+    const existing = existingResult.rows[0];
+    const access = await authorizeWarehouseLocation(existing.warehouse_id, "update");
+
+    if (access.response) {
+      await client.query("ROLLBACK");
+      return access.response;
+    }
+
+    const code = body.code !== undefined
+      ? String(body.code).trim().toUpperCase()
+      : existing.code;
+
+    const name = body.name !== undefined
+      ? String(body.name).trim()
+      : existing.name;
+
+    const isActive = body.is_active !== undefined
+      ? body.is_active
+      : existing.is_active;
+
+    if (!/^[A-Z0-9_-]{1,30}$/.test(code) ||
+        !name || name.length > 100 ||
+        typeof isActive !== "boolean") {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Enter a valid rack code, name and status." },
+        { status: 400 }
+      );
+    }
+
+    const result = await client.query(
+      `UPDATE warehouse_racks
+       SET code = $1, name = $2, is_active = $3
+       WHERE id = $4
+       RETURNING *`,
+      [code, name, isActive, id]
+    );
+
+    const rack = result.rows[0];
+
+    await client.query(
+      `INSERT INTO audit_logs
+       (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'WAREHOUSE_RACK_UPDATED', 'warehouse_rack', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        rack.id,
+        JSON.stringify({ before: existing, after: rack }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: "Rack updated successfully.",
+      rack,
+    });
+  } catch (error) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "This rack code already exists in the warehouse." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Warehouse rack PATCH error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to update rack." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\warehouse-locations\bins\route.js
+============================================================
+
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { authorizeWarehouseLocation } from "@/lib/warehouse-location-access";
+
+export async function POST(request) {
+  let client;
+
+  try {
+    const body = await request.json();
+    const rackId = String(body.rackId || "");
+    const code = String(body.code || "").trim().toUpperCase();
+    const name = String(body.name || "").trim();
+
+    if (!/^\d+$/.test(rackId)) {
+      return NextResponse.json(
+        { success: false, message: "Select a valid rack." },
+        { status: 400 }
+      );
+    }
+
+    if (!/^[A-Z0-9_-]{1,30}$/.test(code)) {
+      return NextResponse.json(
+        { success: false, message: "Bin code must contain 1–30 letters, numbers, hyphens or underscores." },
+        { status: 400 }
+      );
+    }
+
+    if (name.length > 100) {
+      return NextResponse.json(
+        { success: false, message: "Bin name must be at most 100 characters." },
+        { status: 400 }
+      );
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const rackResult = await client.query(
+      `SELECT id, warehouse_id, is_active
+       FROM warehouse_racks
+       WHERE id = $1
+       FOR UPDATE`,
+      [rackId]
+    );
+
+    if (!rackResult.rowCount || !rackResult.rows[0].is_active) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "The selected rack does not exist or is inactive." },
+        { status: 404 }
+      );
+    }
+
+    const rack = rackResult.rows[0];
+    const access = await authorizeWarehouseLocation(rack.warehouse_id, "create");
+
+    if (access.response) {
+      await client.query("ROLLBACK");
+      return access.response;
+    }
+
+    const result = await client.query(
+      `INSERT INTO warehouse_bins (rack_id, code, name)
+       VALUES ($1, $2, $3)
+       RETURNING *`,
+      [rackId, code, name || null]
+    );
+
+    const bin = result.rows[0];
+
+    await client.query(
+      `INSERT INTO audit_logs
+       (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'WAREHOUSE_BIN_CREATED', 'warehouse_bin', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        bin.id,
+        JSON.stringify({
+          rack_id: rackId,
+          warehouse_id: rack.warehouse_id,
+          code,
+          name: name || null,
+        }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json(
+      { success: true, message: "Bin created successfully.", bin },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "This bin code already exists in the selected rack." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Warehouse bin POST error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to create bin." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\warehouse-locations\bins\[id]\route.js
+============================================================
+
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { authorizeWarehouseLocation } from "@/lib/warehouse-location-access";
+
+export async function PATCH(request, { params }) {
+  let client;
+
+  try {
+    const { id } = await params;
+
+    if (!/^\d+$/.test(String(id))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid bin ID." },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const existingResult = await client.query(
+      `SELECT b.*, r.warehouse_id
+       FROM warehouse_bins b
+       JOIN warehouse_racks r ON r.id = b.rack_id
+       WHERE b.id = $1
+       FOR UPDATE OF b`,
+      [id]
+    );
+
+    if (!existingResult.rowCount) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Bin not found." },
+        { status: 404 }
+      );
+    }
+
+    const existing = existingResult.rows[0];
+    const access = await authorizeWarehouseLocation(existing.warehouse_id, "update");
+
+    if (access.response) {
+      await client.query("ROLLBACK");
+      return access.response;
+    }
+
+    const code = body.code !== undefined
+      ? String(body.code).trim().toUpperCase()
+      : existing.code;
+
+    const name = body.name !== undefined
+      ? String(body.name).trim()
+      : existing.name || "";
+
+    const isActive = body.is_active !== undefined
+      ? body.is_active
+      : existing.is_active;
+
+    if (!/^[A-Z0-9_-]{1,30}$/.test(code) ||
+        name.length > 100 ||
+        typeof isActive !== "boolean") {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { success: false, message: "Enter a valid bin code, name and status." },
+        { status: 400 }
+      );
+    }
+
+    const result = await client.query(
+      `UPDATE warehouse_bins
+       SET code = $1, name = $2, is_active = $3
+       WHERE id = $4
+       RETURNING *`,
+      [code, name || null, isActive, id]
+    );
+
+    const bin = result.rows[0];
+
+    await client.query(
+      `INSERT INTO audit_logs
+       (user_id, action, entity_type, entity_id, details)
+       VALUES ($1, 'WAREHOUSE_BIN_UPDATED', 'warehouse_bin', $2, $3::jsonb)`,
+      [
+        access.user.id,
+        bin.id,
+        JSON.stringify({
+          warehouse_id: existing.warehouse_id,
+          rack_id: existing.rack_id,
+          before: {
+            code: existing.code,
+            name: existing.name,
+            is_active: existing.is_active,
+          },
+          after: bin,
+        }),
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      success: true,
+      message: "Bin updated successfully.",
+      bin,
+    });
+  } catch (error) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { success: false, message: "This bin code already exists in the selected rack." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Warehouse bin PATCH error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to update bin." },
+      { status: 500 }
+    );
+  } finally {
+    client?.release();
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\audit-logs\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+
+export async function GET(request) {
+  try {
+    const access = await requirePermission("settings", "view");
+
+    if (access.response) {
+      return access.response;
+    }
+
+    if (access.user.role !== "ADMIN") {
+      return NextResponse.json(
+        { success: false, message: "Administrator access required." },
+        { status: 403 }
+      );
+    }
+
+    const { searchParams } = new URL(request.url);
+
+    const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10));
+    const limit = Math.min(
+      100,
+      Math.max(10, Number.parseInt(searchParams.get("limit") || "20", 10))
+    );
+
+    if (!Number.isSafeInteger(page) || !Number.isSafeInteger(limit)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid pagination values." },
+        { status: 400 }
+      );
+    }
+
+    const from = searchParams.get("from") || "";
+    const to = searchParams.get("to") || "";
+    const userId = searchParams.get("userId") || "";
+    const action = searchParams.get("action") || "";
+    const entityType = searchParams.get("entityType") || "";
+    const search = searchParams.get("search") || "";
+
+    const validDate = (value) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+
+    if ((from && !validDate(from)) || (to && !validDate(to))) {
+      return NextResponse.json(
+        { success: false, message: "Invalid date filter." },
+        { status: 400 }
+      );
+    }
+
+    if (from && to && from > to) {
+      return NextResponse.json(
+        { success: false, message: "Start date cannot be after end date." },
+        { status: 400 }
+      );
+    }
+
+    if (userId && !/^\d+$/.test(userId)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid user ID." },
+        { status: 400 }
+      );
+    }
+
+    if (action.length > 100 || entityType.length > 100 || search.length > 200) {
+      return NextResponse.json(
+        { success: false, message: "A filter value is too long." },
+        { status: 400 }
+      );
+    }
+
+    const conditions = [];
+    const values = [];
+
+    const addCondition = (sql, value) => {
+      values.push(value);
+      conditions.push(sql.replace("?", `$${values.length}`));
+    };
+
+    if (from) {
+      addCondition("al.created_at >= ?::date", from);
+    }
+
+    if (to) {
+      addCondition("al.created_at < (?::date + INTERVAL '1 day')", to);
+    }
+
+    if (userId) {
+      addCondition("al.user_id = ?", userId);
+    }
+
+    if (action) {
+      addCondition("al.action ILIKE ?", `%${action}%`);
+    }
+
+    if (entityType) {
+      addCondition("al.entity_type ILIKE ?", `%${entityType}%`);
+    }
+
+    if (search) {
+      values.push(`%${search}%`);
+      const parameter = `$${values.length}`;
+
+      conditions.push(`(
+        al.action ILIKE ${parameter}
+        OR al.entity_type ILIKE ${parameter}
+        OR al.entity_id::text ILIKE ${parameter}
+        OR COALESCE(u.full_name, '') ILIKE ${parameter}
+        OR COALESCE(u.email, '') ILIKE ${parameter}
+        OR al.details::text ILIKE ${parameter}
+      )`);
+    }
+
+    const whereClause = conditions.length
+      ? `WHERE ${conditions.join(" AND ")}`
+      : "";
+
+    const countResult = await pool.query(
+      `SELECT COUNT(*)::bigint AS total
+       FROM audit_logs al
+       LEFT JOIN users u ON u.id = al.user_id
+       ${whereClause}`,
+      values
+    );
+
+    const total = Number(countResult.rows[0].total);
+    const offset = (page - 1) * limit;
+
+    const result = await pool.query(
+      `SELECT
+         al.id,
+         al.user_id,
+         COALESCE(u.full_name, 'System / Deleted User') AS user_name,
+         u.email,
+         al.action,
+         al.entity_type,
+         al.entity_id,
+         al.details,
+         al.ip_address::text AS ip_address,
+         al.user_agent,
+         al.created_at
+       FROM audit_logs al
+       LEFT JOIN users u ON u.id = al.user_id
+       ${whereClause}
+       ORDER BY al.created_at DESC, al.id DESC
+       LIMIT $${values.length + 1}
+       OFFSET $${values.length + 2}`,
+      [...values, limit, offset]
+    );
+
+    return NextResponse.json({
+      success: true,
+      logs: result.rows,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error("Audit logs GET error:", error);
+
+    return NextResponse.json(
+      { success: false, message: "Unable to load audit logs." },
+      { status: 500 }
+    );
+  }
+}
+
+
+
+============================================================
+FILE: src\app\api\health\db\route.js
+============================================================
+import { NextResponse } from "next/server";
+import pool from "@/lib/db";
+
+export async function GET() {
+  try {
+    const result = await pool.query(`
+      SELECT
+        current_database() AS database,
+        current_user AS username,
+        version() AS version
+    `);
+
+    return NextResponse.json({
+      success: true,
+      message: "PostgreSQL connected successfully",
+      database: result.rows[0].database,
+      username: result.rows[0].username,
+      version: result.rows[0].version,
+    });
+  } catch (error) {
+    console.error("Database connection error:", error.message);
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Database connection failed",
+      },
+      { status: 500 }
+    );
+  }
+}
+
