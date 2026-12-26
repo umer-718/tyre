@@ -1,51 +1,77 @@
-﻿import pool from "@/lib/db";
+﻿
+import pool from "@/lib/db";
 import { NextResponse } from "next/server";
 
+/* =====================================================
+   ALL AUTHENTICATED USERS HAVE ACCESS TO ALL
+   ACTIVE WAREHOUSES.
+===================================================== */
+
 export async function getAccessibleWarehouseIds(user) {
-  if (user.role === "ADMIN") return null;
+  if (!user?.id) {
+    return [];
+  }
 
-  const result = await pool.query(
-    `
-      SELECT uwa.warehouse_id
-      FROM user_warehouse_access uwa
-      JOIN warehouses w ON w.id = uwa.warehouse_id
-      WHERE uwa.user_id = $1
-        AND w.is_active = TRUE
-      ORDER BY uwa.warehouse_id
-    `,
-    [user.id]
-  );
-
-  return result.rows.map((row) => String(row.warehouse_id));
+  return null;
 }
 
+/* =====================================================
+   WAREHOUSE ACCESS VALIDATION
+===================================================== */
+
 export async function requireWarehouseAccess(user, warehouseId) {
-  if (!/^\d+$/.test(String(warehouseId))) {
+  const idText = String(warehouseId ?? "").trim();
+
+  if (!/^\d+$/.test(idText)) {
     return NextResponse.json(
-      { success: false, message: "Invalid warehouse ID." },
+      {
+        success: false,
+        message: "Invalid warehouse ID.",
+      },
       { status: 400 }
     );
   }
 
-  if (user.role === "ADMIN") return null;
+  const id = Number(idText);
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Invalid warehouse ID.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (!user?.id) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Authentication required.",
+      },
+      { status: 401 }
+    );
+  }
 
   const result = await pool.query(
     `
-      SELECT 1
-      FROM user_warehouse_access uwa
-      JOIN warehouses w ON w.id = uwa.warehouse_id
-      WHERE uwa.user_id = $1
-        AND uwa.warehouse_id = $2
-        AND w.is_active = TRUE
+      SELECT id
+      FROM warehouses
+      WHERE id = ?
+        AND is_active = 1
       LIMIT 1
     `,
-    [user.id, warehouseId]
+    [id]
   );
 
-  if (result.rowCount === 0) {
+  if (!result.rows.length) {
     return NextResponse.json(
-      { success: false, message: "You do not have access to this warehouse." },
-      { status: 403 }
+      {
+        success: false,
+        message: "Warehouse not found or inactive.",
+      },
+      { status: 404 }
     );
   }
 

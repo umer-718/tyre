@@ -65,39 +65,6 @@ function getActionClass(action) {
   return "border-slate-200 bg-slate-100 text-slate-700";
 }
 
-function StatCard({
-  title,
-  value,
-  description,
-  accent = "blue",
-}) {
-  const accents = {
-    blue: "border-blue-100 bg-blue-50 text-blue-700",
-    slate: "border-slate-200 bg-slate-50 text-slate-800",
-    green: "border-green-100 bg-green-50 text-green-700",
-  };
-
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
-      <p className="text-sm font-medium text-slate-500">
-        {title}
-      </p>
-
-      <p
-        className={`mt-3 inline-flex rounded-xl px-3 py-1.5 text-2xl font-bold tracking-tight ${
-          accents[accent]
-        }`}
-      >
-        {value}
-      </p>
-
-      <p className="mt-3 text-xs text-slate-400">
-        {description}
-      </p>
-    </div>
-  );
-}
-
 function FilterField({
   label,
   value,
@@ -351,7 +318,6 @@ export default function AuditLogsPage() {
 
   /* =========================================================
      BUILD SAVED DROPDOWN OPTIONS
-     FIX: useMemo instead of setState inside useEffect.
   ========================================================= */
 
   const {
@@ -366,7 +332,6 @@ export default function AuditLogsPage() {
     const activitiesMap = new Map();
 
     logs.forEach((log) => {
-      // Saved users
       if (log.user_id !== null && log.user_id !== undefined) {
         const id = String(log.user_id);
         const name = clean(log.user_name) || "Unknown User";
@@ -379,7 +344,6 @@ export default function AuditLogsPage() {
         });
       }
 
-      // Saved actions
       const action = clean(log.action);
 
       if (action) {
@@ -391,7 +355,6 @@ export default function AuditLogsPage() {
         });
       }
 
-      // Saved entity types
       const entityType = clean(log.entity_type);
 
       if (entityType) {
@@ -403,7 +366,6 @@ export default function AuditLogsPage() {
         });
       }
 
-      // Saved activity suggestions
       const activityParts = [
         action,
         entityType,
@@ -477,41 +439,6 @@ export default function AuditLogsPage() {
 
     return params;
   }, [page, appliedFilters]);
-
-  /* =========================================================
-     LOAD AUDIT LOGS
-  ========================================================= */
-
-  const loadLogs = useCallback(async () => {
-    setLoading(true);
-    setError("");
-
-    try {
-      const params = buildQueryParams();
-
-      const response = await fetch(
-        `/api/audit-logs?${params.toString()}`,
-        { cache: "no-store" }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        throw new Error(
-          data.message || "Unable to load audit logs."
-        );
-      }
-
-      setLogs(data.logs || []);
-      setPagination(data.pagination || emptyPagination);
-    } catch (err) {
-      setError(err.message || "Unable to load audit logs.");
-      setLogs([]);
-      setPagination(emptyPagination);
-    } finally {
-      setLoading(false);
-    }
-  }, [buildQueryParams]);
 
   /* =========================================================
      AUTOMATIC DATA FETCHING
@@ -617,78 +544,19 @@ export default function AuditLogsPage() {
     <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 sm:px-6 sm:py-8 lg:px-8">
       <div className="mx-auto max-w-[1600px]">
 
-        {/* Header */}
-        <section className="mb-7 overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-6 shadow-xl sm:p-9">
-          <div className="mb-7">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center rounded-xl border border-blue-500 bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:border-blue-700 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-400/30"
-            >
-              Back to Dashboard
-            </Link>
-          </div>
+        {/* BACK TO DASHBOARD */}
 
-          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
-            <div className="max-w-3xl">
-              <span className="inline-flex rounded-full border border-blue-400/30 bg-blue-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-widest text-blue-300">
-                System Monitoring
-              </span>
+        <div className="mb-7">
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center rounded-xl border border-blue-600 bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:border-blue-700 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-100"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
 
-              <h1 className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Audit Logs
-              </h1>
+        {/* ERROR */}
 
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">
-                Monitor user activities, track important system events,
-                and review a detailed history of changes across your ERP
-                system.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={loadLogs}
-              disabled={loading}
-              className="inline-flex shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {loading ? "Refreshing..." : "Refresh Logs"}
-            </button>
-          </div>
-
-          <div className="mt-8 grid gap-4 border-t border-white/10 pt-6 sm:grid-cols-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Total Activities
-              </p>
-
-              <p className="mt-2 text-2xl font-bold text-white">
-                {pagination.total.toLocaleString()}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Current Page
-              </p>
-
-              <p className="mt-2 text-2xl font-bold text-white">
-                {pagination.page} / {totalPages}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Records Per Page
-              </p>
-
-              <p className="mt-2 text-2xl font-bold text-blue-300">
-                {pagination.limit}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Error */}
         {error && (
           <div
             role="alert"
@@ -714,31 +582,8 @@ export default function AuditLogsPage() {
           </div>
         )}
 
-        {/* Statistics */}
-        <section className="mb-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <StatCard
-            title="Total Activities"
-            value={pagination.total.toLocaleString()}
-            description="All matching audit records"
-            accent="blue"
-          />
+        {/* FILTERS */}
 
-          <StatCard
-            title="Current Page"
-            value={`${pagination.page} / ${totalPages}`}
-            description="Your current position in activity history"
-            accent="slate"
-          />
-
-          <StatCard
-            title="Records Per Page"
-            value={pagination.limit}
-            description="Maximum records displayed on each page"
-            accent="green"
-          />
-        </section>
-
-        {/* Filters */}
         <section className="mb-7 overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-7">
             <div>
@@ -841,7 +686,8 @@ export default function AuditLogsPage() {
           </form>
         </section>
 
-        {/* Activity History */}
+        {/* ACTIVITY HISTORY */}
+
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-7">
             <div>
@@ -971,7 +817,8 @@ export default function AuditLogsPage() {
             </div>
           )}
 
-          {/* Pagination */}
+          {/* PAGINATION */}
+
           <div className="flex flex-col gap-4 border-t border-slate-100 bg-slate-50/70 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
             <div>
               <p className="text-sm font-semibold text-slate-700">
@@ -1010,7 +857,8 @@ export default function AuditLogsPage() {
           </div>
         </section>
 
-        {/* Footer */}
+        {/* FOOTER */}
+
         <div className="mt-6 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
           <p>Audit Logs Management</p>
           <p>System activity monitoring and record history</p>

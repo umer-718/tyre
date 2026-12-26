@@ -1,12 +1,13 @@
-
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import pool from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 
-// export const runtime = "nodejs";
-
 const DB_BATCH_SIZE = 100;
+
+/* -------------------------------------------------------
+   PRODUCT VALIDATION HELPERS
+------------------------------------------------------- */
 
 function normalizeTags(value) {
   const values = Array.isArray(value)
@@ -25,11 +26,7 @@ function normalizeTags(value) {
 }
 
 function normalizeAttributes(value) {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value)
-  ) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
 
@@ -121,9 +118,7 @@ function validateRow(row, index) {
   }
 
   if (description.length > 20000) {
-    errors.push(
-      "Description must be at most 20000 characters."
-    );
+    errors.push("Description must be at most 20000 characters.");
   }
 
   if (brand.length > 150) {
@@ -134,9 +129,7 @@ function validateRow(row, index) {
     errors.push("Category must be at most 150 characters.");
   }
 
-  const attributes = normalizeAttributes(
-    row.attributes || {}
-  );
+  const attributes = normalizeAttributes(row.attributes || {});
 
   if (!attributes) {
     errors.push("Product attributes must be a valid object.");
@@ -147,9 +140,7 @@ function validateRow(row, index) {
   );
 
   if (imageUrl === undefined) {
-    errors.push(
-      "Image must be a valid HTTP or HTTPS URL."
-    );
+    errors.push("Image must be a valid HTTP or HTTPS URL.");
   }
 
   return {
@@ -167,6 +158,88 @@ function validateRow(row, index) {
   };
 }
 
+/* -------------------------------------------------------
+   OPENING STOCK VALIDATION
+------------------------------------------------------- */
+
+function normalizeOpeningStock(value) {
+  if (value == null) {
+    return {
+      enabled: false,
+      quantity: 0,
+      warehouseId: null,
+      rackId: null,
+      binId: null,
+      error: null,
+    };
+  }
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return {
+      error: "Opening stock information is invalid.",
+    };
+  }
+
+  const quantityText = String(value.quantity ?? "0").trim();
+
+  if (!/^\d{1,11}(\.\d{1,3})?$/.test(quantityText)) {
+    return {
+      error:
+        "Opening stock quantity must be non-negative with up to 3 decimal places.",
+    };
+  }
+
+  const quantity = Number(quantityText);
+
+  if (!Number.isFinite(quantity) || quantity < 0) {
+    return {
+      error: "Opening stock quantity is invalid.",
+    };
+  }
+
+  if (quantity === 0) {
+    return {
+      enabled: false,
+      quantity: 0,
+      warehouseId: null,
+      rackId: null,
+      binId: null,
+      error: null,
+    };
+  }
+
+  const warehouseId = Number(value.warehouseId);
+  const rackId = Number(value.rackId);
+  const binId = Number(value.binId);
+
+  if (
+    !Number.isSafeInteger(warehouseId) ||
+    warehouseId <= 0 ||
+    !Number.isSafeInteger(rackId) ||
+    rackId <= 0 ||
+    !Number.isSafeInteger(binId) ||
+    binId <= 0
+  ) {
+    return {
+      error:
+        "Select a valid warehouse, rack, and bin for opening stock.",
+    };
+  }
+
+  return {
+    enabled: true,
+    quantity,
+    warehouseId,
+    rackId,
+    binId,
+    error: null,
+  };
+}
+
+/* -------------------------------------------------------
+   DATABASE HELPERS
+------------------------------------------------------- */
+
 function isDuplicateError(error) {
   return (
     error?.code === "ER_DUP_ENTRY" ||
@@ -183,6 +256,174 @@ function chunkArray(items, size) {
 
   return chunks;
 }
+
+async function validateStockLocation(client, stock) {
+  if (!stock.enabled) return;
+
+  const result = await client.query(
+    `
+      SELECT
+        w.id AS warehouse_id,
+        r.id AS rack_id,
+        b.id AS bin_id
+      FROM warehouses w
+      INNER JOIN warehouse_racks r
+        ON r.warehouse_id = w.id
+      INNER JOIN warehouse_bins b
+        ON b.rack_id = r.id
+      WHERE
+        w.id = ?
+        AND r.id = ?
+        AND b.id = ?
+        AND w.is_active = 1
+        AND r.is_active = 1
+        AND b.is_active = 1
+      LIMIT 1
+    `,
+    [
+      stock.warehouseId,
+      stock.rackId,
+      stock.binId,
+    ]
+  );
+
+  if (!result.rows?.length) {
+    throw new Error(
+      "The selected warehouse, rack, and bin are invalid or inactive. Please select a valid stock location."
+    );
+  }
+}
+
+/* -------------------------------------------------------
+   GET: WAREHOUSE / RACK / BIN OPTIONS
+------------------------------------------------------- */
+
+export async function GET(request) {
+  try {
+    const access = await requirePermission(
+      "inventory",
+      "create"
+    );
+
+    if (access.response) {
+      return access.response;
+    }
+
+    const { searchParams } = new URL(request.url);
+    const type = searchParams.get("type");
+
+    if (type === "warehouses") {
+      const result = await pool.query(`
+        SELECT id, name, code
+        FROM warehouses
+        WHERE is_active = 1
+        ORDER BY name
+      `);
+
+      return NextResponse.json({
+        success: true,
+        warehouses: result.rows || [],
+      });
+    }
+
+    if (type === "racks") {
+      const warehouseId = Number(
+        searchParams.get("warehouseId")
+      );
+
+      if (
+        !Number.isSafeInteger(warehouseId) ||
+        warehouseId <= 0
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "A valid warehouse is required.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const result = await pool.query(
+        `
+          SELECT id, warehouse_id, code, name
+          FROM warehouse_racks
+          WHERE warehouse_id = ?
+            AND is_active = 1
+          ORDER BY code
+        `,
+        [warehouseId]
+      );
+
+      return NextResponse.json({
+        success: true,
+        racks: result.rows || [],
+      });
+    }
+
+    if (type === "bins") {
+      const rackId = Number(searchParams.get("rackId"));
+
+      if (!Number.isSafeInteger(rackId) || rackId <= 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "A valid rack is required.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const result = await pool.query(
+        `
+          SELECT
+            b.id,
+            b.rack_id,
+            b.code,
+            b.name
+          FROM warehouse_bins b
+          INNER JOIN warehouse_racks r
+            ON r.id = b.rack_id
+          WHERE b.rack_id = ?
+            AND b.is_active = 1
+            AND r.is_active = 1
+          ORDER BY b.code
+        `,
+        [rackId]
+      );
+
+      return NextResponse.json({
+        success: true,
+        bins: result.rows || [],
+      });
+    }
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Invalid location request.",
+      },
+      { status: 400 }
+    );
+  } catch (error) {
+    console.error(
+      "Inventory import locations error:",
+      error
+    );
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Unable to load warehouse locations.",
+      },
+      { status: 500 }
+    );
+  }
+}
+
+/* -------------------------------------------------------
+   POST: IMPORT PRODUCTS + OPENING STOCK
+------------------------------------------------------- */
 
 export async function POST(request) {
   let client;
@@ -210,7 +451,18 @@ export async function POST(request) {
       );
     }
 
-    // No fixed product-count limit.
+    const stock = normalizeOpeningStock(body.initialStock);
+
+    if (stock.error) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: stock.error,
+        },
+        { status: 400 }
+      );
+    }
+
     const validatedRows = body.rows.map(validateRow);
 
     const invalidRows = validatedRows.filter(
@@ -232,7 +484,8 @@ export async function POST(request) {
       );
     }
 
-    // Detect duplicate SKUs inside the uploaded file.
+    /* Check duplicate SKUs inside the uploaded file. */
+
     const seenSkus = new Set();
     const duplicateFileSkus = new Set();
 
@@ -258,7 +511,8 @@ export async function POST(request) {
       );
     }
 
-    // Check existing SKUs in manageable database batches.
+    /* Check existing SKUs in database batches. */
+
     const skuChunks = chunkArray(
       validatedRows.map((row) => row.sku),
       DB_BATCH_SIZE
@@ -299,16 +553,19 @@ export async function POST(request) {
       );
     }
 
+    /* Start transaction. */
+
     const batchId = randomUUID();
 
     client = await pool.connect();
 
     await client.query("BEGIN");
 
-    let importedCount = 0;
+    await validateStockLocation(client, stock);
 
-    // Insert products in smaller batches while keeping
-    // the entire import inside one database transaction.
+    let importedCount = 0;
+    let stockCreatedCount = 0;
+
     const productChunks = chunkArray(
       validatedRows,
       DB_BATCH_SIZE
@@ -316,6 +573,8 @@ export async function POST(request) {
 
     for (const productChunk of productChunks) {
       for (const row of productChunk) {
+        /* Insert product. */
+
         const insertResult = await client.query(
           `
             INSERT INTO inventory_products (
@@ -351,6 +610,12 @@ export async function POST(request) {
 
         const productId = insertResult.insertId;
 
+        if (!productId) {
+          throw new Error(
+            `Unable to obtain the product ID for SKU ${row.sku}.`
+          );
+        }
+
         const productResult = await client.query(
           `
             SELECT *
@@ -361,13 +626,56 @@ export async function POST(request) {
           [productId]
         );
 
-        if (!productResult.rowCount) {
+        if (!productResult.rows?.length) {
           throw new Error(
             `Unable to retrieve imported product: ${row.sku}`
           );
         }
 
         const product = productResult.rows[0];
+
+        /* Create warehouse stock and bin stock. */
+
+        if (stock.enabled) {
+          await client.query(
+            `
+              INSERT INTO inventory_stock (
+                product_id,
+                warehouse_id,
+                quantity_on_hand,
+                quantity_reserved
+              )
+              VALUES (?, ?, ?, 0.)
+            `,
+            [
+              product.id,
+              stock.warehouseId,
+              stock.quantity,
+            ]
+          );
+
+          await client.query(
+            `
+              INSERT INTO inventory_bin_stock (
+                product_id,
+                warehouse_id,
+                bin_id,
+                quantity
+              )
+              VALUES (?, ?, ?, ?)
+            `,
+            [
+              product.id,
+              stock.warehouseId,
+              stock.binId,
+              stock.quantity,
+            ]
+          );
+
+          stockCreatedCount++;
+        }
+
+        /* Product history. */
 
         await client.query(
           `
@@ -388,7 +696,9 @@ export async function POST(request) {
             JSON.stringify(product),
             batchId,
             access.user.id,
-            "Product imported from Excel/CSV.",
+            stock.enabled
+              ? `Product imported with opening stock of ${stock.quantity} at warehouse ${stock.warehouseId}, rack ${stock.rackId}, bin ${stock.binId}.`
+              : "Product imported from Excel/CSV.",
           ]
         );
 
@@ -396,7 +706,8 @@ export async function POST(request) {
       }
     }
 
-    // Record one audit entry for the complete import.
+    /* One audit entry for the complete import. */
+
     await client.query(
       `
         INSERT INTO audit_logs (
@@ -420,6 +731,15 @@ export async function POST(request) {
           batchId,
           importedCount,
           currency: "USD",
+          openingStock: stock.enabled
+            ? {
+                warehouseId: stock.warehouseId,
+                rackId: stock.rackId,
+                binId: stock.binId,
+                quantityPerProduct: stock.quantity,
+                stockCreatedCount,
+              }
+            : null,
         }),
       ]
     );
@@ -428,9 +748,23 @@ export async function POST(request) {
 
     return NextResponse.json({
       success: true,
-      message: `${importedCount} products imported successfully.`,
+      message: stock.enabled
+        ? `${importedCount} products imported and opening stock created successfully for all products.`
+        : `${importedCount} products imported successfully.`,
       batchId,
       importedCount,
+      stockCreatedCount,
+      openingStock: stock.enabled
+        ? {
+            warehouseId: stock.warehouseId,
+            rackId: stock.rackId,
+            binId: stock.binId,
+            quantityPerProduct: stock.quantity,
+            totalQuantity: Number(
+              (stock.quantity * importedCount).toFixed(3)
+            ),
+          }
+        : null,
     });
   } catch (error) {
     if (client) {
@@ -453,7 +787,8 @@ export async function POST(request) {
     return NextResponse.json(
       {
         success: false,
-        message: "Unable to import products.",
+        message:
+          error?.message || "Unable to import products.",
       },
       { status: 500 }
     );

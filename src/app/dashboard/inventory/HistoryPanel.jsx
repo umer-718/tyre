@@ -547,76 +547,7 @@ export default function HistoryPanel({ product }) {
     <section className="space-y-6">
       {/* HISTORY HEADER */}
 
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-5 text-white shadow-lg sm:p-7">
-        <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full border-[35px] border-white/[0.04]" />
-
-        <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <span className="inline-flex rounded-full border border-blue-300/20 bg-blue-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-blue-200">
-              Inventory Activity
-            </span>
-
-            <h2 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">
-              Product History
-            </h2>
-
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-              Track product updates, stock movements and recorded system activities.
-            </p>
-
-            <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-300">
-              <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
-                Product: {product?.name || "Unknown"}
-              </span>
-
-              <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
-                SKU: {product?.sku || "Not available"}
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={loadHistory}
-            disabled={loading || refreshing || !productId}
-            className="shrink-0 rounded-xl border border-white/20 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {refreshing ? "Refreshing..." : "Refresh History"}
-          </button>
-        </div>
-      </div>
-
-      {/* SUMMARY CARDS */}
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard
-          label="All Activity"
-          value={counts.all}
-          description="Total recorded events"
-          color="slate"
-        />
-
-        <SummaryCard
-          label="Product Changes"
-          value={counts.product}
-          description="Product information updates"
-          color="blue"
-        />
-
-        <SummaryCard
-          label="Stock Movements"
-          value={counts.stock}
-          description="Inventory quantity changes"
-          color="emerald"
-        />
-
-        <SummaryCard
-          label="Audit Events"
-          value={counts.audit}
-          description="Recorded system activities"
-          color="violet"
-        />
-      </div>
+      
 
       {/* SEARCH AND FILTER */}
 

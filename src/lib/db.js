@@ -1,20 +1,16 @@
-
 import mysql from "mysql2/promise";
 
 const globalForMySQL = globalThis;
 
-/**
- * Supports both:
- * 1. MySQL placeholders: ?, ?, ? with the supplied values.
- * 2. PostgreSQL-style placeholders: $1, $2, $3.
- *
- * PostgreSQL-style parameters are reordered according to their
- * appearance in the SQL statement.
- */
+/* =========================================================
+   SQL PLACEHOLDER CONVERSION
+   Supports PostgreSQL-style $1 placeholders
+   while using MySQL internally.
+========================================================= */
+
 function convertPlaceholders(sql, values = []) {
   const text = String(sql);
 
-  // Preserve native MySQL ? placeholders and their parameter array.
   if (!/\$\d+/.test(text)) {
     return {
       sql: text,
@@ -46,6 +42,10 @@ function convertPlaceholders(sql, values = []) {
   };
 }
 
+/* =========================================================
+   ERROR NORMALIZATION
+========================================================= */
+
 function normalizeError(error) {
   if (error?.code === "ER_DUP_ENTRY") {
     error.pgCode = "23505";
@@ -54,22 +54,35 @@ function normalizeError(error) {
   return error;
 }
 
+/* =========================================================
+   QUERY RESULT NORMALIZATION
+========================================================= */
+
 function createQueryResult(result, fields) {
   const isRows = Array.isArray(result);
 
   return {
     rows: isRows ? result : [],
-    rowCount: isRows ? result.length : result.affectedRows || 0,
+    rowCount: isRows
+      ? result.length
+      : result.affectedRows || 0,
     insertId: isRows ? undefined : result.insertId,
     affectedRows: isRows ? undefined : result.affectedRows,
     fields: fields || [],
   };
 }
 
+/* =========================================================
+   CONNECTION QUERY EXECUTION
+========================================================= */
+
 async function executeQuery(connection, sql, values = []) {
   const command = String(sql).trim().toUpperCase();
 
-  if (command === "BEGIN" || command === "BEGIN TRANSACTION") {
+  if (
+    command === "BEGIN" ||
+    command === "BEGIN TRANSACTION"
+  ) {
     await connection.beginTransaction();
     return createQueryResult([]);
   }
@@ -87,8 +100,6 @@ async function executeQuery(connection, sql, values = []) {
   const converted = convertPlaceholders(sql, values);
 
   try {
-    // Use prepared statements so MySQL receives the actual parameter
-    // values instead of literal question-mark placeholders.
     const [result, fields] = await connection.execute(
       converted.sql,
       converted.parameters
@@ -100,55 +111,88 @@ async function executeQuery(connection, sql, values = []) {
   }
 }
 
-const pool =
+/* =========================================================
+   MYSQL CONNECTION POOL
+========================================================= */
+
+const mysqlPool =
   globalForMySQL.tyreMySQLPool ||
   mysql.createPool({
     host: process.env.MYSQL_HOST || "localhost",
     port: Number(process.env.MYSQL_PORT || 3306),
     database: process.env.MYSQL_DATABASE || "tyre_erp",
     user: process.env.MYSQL_USER || "root",
-    password: process.env.MYSQL_PASSWORD,
-    allowPublicKeyRetrieval: true,
+    password:
+      process.env.MYSQL_PASSWORD ||
+      process.env.DB_PASSWORD,
+
     waitForConnections: true,
-    enableKeepAlive: true,
-    connectionLimit: 10,
+    connectionLimit: 15,
     queueLimit: 0,
+
     connectTimeout: 10000,
+
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 0,
+
+    allowPublicKeyRetrieval: true,
+
     timezone: "Z",
     dateStrings: false,
   });
 
 if (process.env.NODE_ENV !== "production") {
-  globalForMySQL.tyreMySQLPool = pool;
+  globalForMySQL.tyreMySQLPool = mysqlPool;
 }
 
+/* =========================================================
+   DATABASE WRAPPER
+========================================================= */
+
 const db = {
+  // Normal queries use the pool directly.
+  // No manual getConnection/release needed.
   async query(sql, values = []) {
-    const connection = await pool.getConnection();
+    const converted = convertPlaceholders(sql, values);
 
     try {
-      return await executeQuery(connection, sql, values);
-    } finally {
-      connection.release();
+      const [result, fields] = await mysqlPool.execute(
+        converted.sql,
+        converted.parameters
+      );
+
+      return createQueryResult(result, fields);
+    } catch (error) {
+      throw normalizeError(error);
     }
   },
 
+  // Dedicated connection for transactions.
   async connect() {
-    const connection = await pool.getConnection();
+    const connection = await mysqlPool.getConnection();
+
+    let released = false;
 
     return {
       query(sql, values = []) {
+        if (released) {
+          throw new Error("Database connection has already been released.");
+        }
+
         return executeQuery(connection, sql, values);
       },
 
       release() {
+        if (released) return;
+
+        released = true;
         connection.release();
       },
     };
   },
 
   async end() {
-    return pool.end();
+    return mysqlPool.end();
   },
 };
 

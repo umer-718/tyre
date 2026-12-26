@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 const initialForm = {
@@ -13,195 +12,22 @@ const initialForm = {
   reference: "",
 };
 
+const initialWarehouseForm = { name: "", code: "" };
+const initialRackForm = { name: "", code: "" };
+const initialBinForm = { name: "", code: "", rackId: "" };
+
 const inputClass =
-  "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400";
+  "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 const labelClass = "mb-2 block text-sm font-semibold text-slate-700";
 
-/* =========================================================
-   SEARCHABLE DROPDOWN
-========================================================= */
-
-function SearchableDropdown({
-  label,
-  value,
-  options = [],
-  onChange,
-  placeholder = "Select an option",
-  disabled = false,
-  loading = false,
-  emptyMessage = "No matching results found.",
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-
-  const containerRef = useRef(null);
-  const searchRef = useRef(null);
-
-  const selectedOption = options.find(
-    (option) => String(option.value) === String(value)
-  );
-
-  const filteredOptions = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    if (!query) return options;
-
-    return options.filter((option) => {
-      const searchableText = [
-        option.label,
-        option.searchText,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-      return searchableText.includes(query);
-    });
-  }, [options, search]);
-
-  const closeDropdown = useCallback(() => {
-    setOpen(false);
-    setSearch("");
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-
-    function handleOutsideClick(event) {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target)
-      ) {
-        closeDropdown();
-      }
-    }
-
-    function handleEscape(event) {
-      if (event.key === "Escape") {
-        closeDropdown();
-      }
-    }
-
-    document.addEventListener("pointerdown", handleOutsideClick);
-    document.addEventListener("keydown", handleEscape);
-
-    searchRef.current?.focus();
-
-    return () => {
-      document.removeEventListener("pointerdown", handleOutsideClick);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [open, closeDropdown]);
-
-  function selectOption(option) {
-    onChange(String(option.value));
-    closeDropdown();
-  }
-
-  return (
-    <div ref={containerRef} className="relative w-full">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => {
-          if (disabled) return;
-          setOpen((previous) => !previous);
-          setSearch("");
-        }}
-        aria-expanded={open}
-        className={`${inputClass} flex items-center justify-between gap-3 text-left`}
-      >
-        <span
-          className={`min-w-0 flex-1 truncate ${
-            selectedOption ? "text-slate-800" : "text-slate-400"
-          }`}
-        >
-          {selectedOption?.label || placeholder}
-        </span>
-
-        <span className="shrink-0 text-xs font-semibold text-slate-600">
-          Search
-        </span>
-      </button>
-
-      {open && (
-        <div className="absolute left-0 right-0 top-full z-[100] mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-          <div className="flex items-center gap-2 border-b border-slate-100 bg-white p-3">
-            <input
-              ref={searchRef}
-              type="text"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                }
-              }}
-              placeholder={`Search ${label.toLowerCase()}...`}
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-slate-300 focus:ring-0"
-            />
-
-            <button
-              type="button"
-              onClick={closeDropdown}
-              className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-            >
-              Close
-            </button>
-          </div>
-
-          <div className="max-h-64 overflow-y-auto bg-white p-2">
-            {loading ? (
-              <p className="px-3 py-5 text-center text-sm text-slate-500">
-                Loading options...
-              </p>
-            ) : filteredOptions.length > 0 ? (
-              <div className="space-y-1">
-                {filteredOptions.map((option) => {
-                  const selected =
-                    String(option.value) === String(value);
-
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => selectOption(option)}
-                      className={`w-full rounded-lg px-3 py-3 text-left text-sm transition ${
-                        selected
-                          ? "bg-white font-semibold text-slate-800"
-                          : "text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      <span className="block break-words">
-                        {option.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="px-3 py-5 text-center text-sm text-slate-500">
-                {emptyMessage}
-              </p>
-            )}
-          </div>
-
-          <div className="border-t border-slate-100 bg-white px-3 py-2">
-            <p className="text-xs text-slate-500">
-              {filteredOptions.length.toLocaleString("en-US")} matching
-              {filteredOptions.length === 1 ? " option" : " options"}
-            </p>
-          </div>
-        </div>
-      )}
-    </div>
+function hasPermission(permissions, moduleKey, action) {
+  return permissions.some(
+    (permission) =>
+      permission.module_key === moduleKey &&
+      permission.action === action
   );
 }
-
-/* =========================================================
-   HELPERS
-========================================================= */
 
 function formatDate(value) {
   if (!value) return "Date unavailable";
@@ -219,6 +45,33 @@ function formatDate(value) {
   }).format(date);
 }
 
+function getProducts(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.products)) return data.products;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data?.data?.products)) return data.data.products;
+  return [];
+}
+
+function getWarehouses(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.warehouses)) return data.warehouses;
+  if (Array.isArray(data?.data?.warehouses)) return data.data.warehouses;
+  return [];
+}
+
+function getRacks(data) {
+  if (Array.isArray(data?.racks)) return data.racks;
+
+  if (Array.isArray(data?.locations)) {
+    return data.locations.filter(
+      (item) => String(item.type || "").toUpperCase() === "RACK"
+    );
+  }
+
+  return [];
+}
+
 function StatCard({ title, value, description, variant = "blue" }) {
   const styles = {
     blue: "bg-blue-50 text-blue-700",
@@ -227,83 +80,28 @@ function StatCard({ title, value, description, variant = "blue" }) {
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <p className="text-sm font-medium text-slate-500">{title}</p>
-
       <p className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
         {value}
       </p>
-
-      <div className="mt-3">
-        <span
-          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${styles[variant]}`}
-        >
-          {description}
-        </span>
-      </div>
+      <span
+        className={`mt-3 inline-flex rounded-full px-3 py-1 text-xs font-semibold ${styles[variant]}`}
+      >
+        {description}
+      </span>
     </div>
   );
 }
 
 function EmptyState({ title, description }) {
   return (
-    <div className="px-5 py-14 text-center">
-      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-sm font-bold text-slate-400">
-        --
-      </div>
-
-      <h3 className="mt-4 font-bold text-slate-800">{title}</h3>
-
+    <div className="px-5 py-12 text-center">
+      <h3 className="font-bold text-slate-800">{title}</h3>
       <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
         {description}
       </p>
     </div>
-  );
-}
-
-function LoadingPage() {
-  return (
-    <main className="min-h-screen bg-slate-50 p-5 md:p-8">
-      <div className="mx-auto max-w-7xl animate-pulse space-y-6">
-        <div className="h-36 rounded-2xl bg-slate-200" />
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="h-28 rounded-2xl bg-slate-200" />
-          <div className="h-28 rounded-2xl bg-slate-200" />
-          <div className="h-28 rounded-2xl bg-slate-200" />
-        </div>
-
-        <div className="h-96 rounded-2xl bg-slate-200" />
-      </div>
-    </main>
-  );
-}
-
-function AccessDenied() {
-  return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 p-5">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-sm font-bold text-red-600">
-          403
-        </div>
-
-        <h1 className="mt-5 text-xl font-bold text-slate-900">
-          Access denied
-        </h1>
-
-        <p className="mt-2 text-sm leading-6 text-slate-500">
-          You do not have permission to view inventory adjustments.
-          Please contact your administrator if you need access.
-        </p>
-
-        <Link
-          href="/dashboard/inventory"
-          className="mt-6 inline-flex rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-800"
-        >
-          Back to inventory
-        </Link>
-      </div>
-    </main>
   );
 }
 
@@ -328,6 +126,182 @@ function AdjustmentAmount({ value }) {
 }
 
 /* =========================================================
+   SEARCHABLE SELECT
+========================================================= */
+
+function SearchableSelect({
+  label,
+  value,
+  options,
+  onChange,
+  placeholder,
+  disabled = false,
+  loading = false,
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const selected = options.find(
+    (option) => String(option.value) === String(value)
+  );
+
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) return options;
+
+    return options.filter((option) =>
+      `${option.label} ${option.searchText || ""}`
+        .toLowerCase()
+        .includes(query)
+    );
+  }, [options, search]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function closeOutside(event) {
+      if (!event.target.closest(`[data-select="${label}"]`)) {
+        setOpen(false);
+        setSearch("");
+      }
+    }
+
+    function closeEscape(event) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        setSearch("");
+      }
+    }
+
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeEscape);
+
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeEscape);
+    };
+  }, [open, label]);
+
+  return (
+    <div className="relative" data-select={label}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          setOpen((previous) => !previous);
+          setSearch("");
+        }}
+        aria-expanded={open}
+        className={`${inputClass} flex items-center justify-between gap-3 text-left`}
+      >
+        <span
+          className={`min-w-0 flex-1 truncate ${
+            selected ? "text-slate-800" : "text-slate-400"
+          }`}
+        >
+          {selected?.label || placeholder}
+        </span>
+
+        <span className="shrink-0 text-xs font-semibold text-slate-500">
+          Search
+        </span>
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+          <div className="border-b border-slate-100 p-3">
+            <input
+              autoFocus
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={`Search ${label.toLowerCase()}...`}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div className="max-h-64 overflow-y-auto p-2">
+            {loading ? (
+              <p className="px-3 py-5 text-center text-sm text-slate-500">
+                Loading...
+              </p>
+            ) : filtered.length ? (
+              filtered.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(String(option.value));
+                    setOpen(false);
+                    setSearch("");
+                  }}
+                  className={`w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-slate-50 ${
+                    String(option.value) === String(value)
+                      ? "font-semibold text-blue-700"
+                      : "text-slate-700"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))
+            ) : (
+              <p className="px-3 py-5 text-center text-sm text-slate-500">
+                No matching results found.
+              </p>
+            )}
+          </div>
+
+          <div className="border-t border-slate-100 px-3 py-2">
+            <p className="text-xs text-slate-500">
+              {filtered.length.toLocaleString("en-US")} matching results
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* =========================================================
+   SIMPLE MODAL
+========================================================= */
+
+function Modal({ title, description, onClose, children }) {
+  return (
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="my-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="border-b border-slate-100 px-5 py-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+
+              {description && (
+                <p className="mt-1 text-sm text-slate-500">{description}</p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/* =========================================================
    MAIN PAGE
 ========================================================= */
 
@@ -336,6 +310,7 @@ export default function StockAdjustmentsPage() {
 
   const [products, setProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [racks, setRacks] = useState([]);
   const [bins, setBins] = useState([]);
   const [adjustments, setAdjustments] = useState([]);
   const [permissions, setPermissions] = useState([]);
@@ -348,61 +323,93 @@ export default function StockAdjustmentsPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const canView = permissions.some(
-    (p) => p.module_key === "inventory" && p.action === "view"
-  );
+  const [modal, setModal] = useState("");
+  const [creating, setCreating] = useState(false);
 
-  const canAdjust = permissions.some(
-    (p) => p.module_key === "inventory" && p.action === "update"
-  );
+  const [warehouseForm, setWarehouseForm] = useState(initialWarehouseForm);
+  const [rackForm, setRackForm] = useState(initialRackForm);
+  const [binForm, setBinForm] = useState(initialBinForm);
 
   /* =======================================================
-     SELECTED VALUES
+     PERMISSIONS
   ======================================================= */
 
-  const selectedProduct = useMemo(
-    () =>
-      products.find(
-        (item) => String(item.id) === String(form.productId)
-      ),
-    [products, form.productId]
+  const canViewInventory = hasPermission(
+    permissions,
+    "inventory",
+    "view"
   );
 
-  const selectedWarehouse = useMemo(
-    () =>
-      warehouses.find(
-        (item) => String(item.id) === String(form.warehouseId)
-      ),
-    [warehouses, form.warehouseId]
+  const canAdjust = hasPermission(
+    permissions,
+    "inventory",
+    "update"
   );
 
-  const selectedBin = useMemo(
-    () =>
-      bins.find(
-        (item) => String(item.id) === String(form.binId)
-      ),
-    [bins, form.binId]
+  const canViewWarehouses = hasPermission(
+    permissions,
+    "warehouses",
+    "view"
+  );
+
+  const canCreateWarehouse = hasPermission(
+    permissions,
+    "warehouses",
+    "create"
+  );
+
+  const canCreateLocation = hasPermission(
+    permissions,
+    "warehouses",
+    "create"
+  );
+
+  // A stock adjustment needs both inventory update permission
+  // and warehouse view permission to select a valid stock location.
+  const canSubmitAdjustment = canAdjust && canViewWarehouses;
+
+  // Creation controls are only available when the user can also
+  // access the warehouse and location data.
+  const canRegisterWarehouse =
+    canViewWarehouses && canCreateWarehouse;
+
+  const canRegisterLocation =
+    canViewWarehouses && canCreateLocation;
+
+  /* =======================================================
+     SELECTED RECORDS
+  ======================================================= */
+
+  const selectedProduct = products.find(
+    (item) => String(item.id) === String(form.productId)
+  );
+
+  const selectedWarehouse = warehouses.find(
+    (item) => String(item.id) === String(form.warehouseId)
+  );
+
+  const selectedBin = bins.find(
+    (item) => String(item.id) === String(form.binId)
   );
 
   const activeWarehouses = useMemo(
-    () => warehouses.filter((warehouse) => warehouse.is_active),
+    () => warehouses.filter((warehouse) => warehouse.is_active !== false),
     [warehouses]
   );
-
-  /* =======================================================
-     SEARCHABLE DROPDOWN OPTIONS
-  ======================================================= */
 
   const productOptions = useMemo(
     () =>
       products.map((product) => ({
         value: String(product.id),
-        label: `${product.sku || "N/A"} — ${product.name || "Unnamed product"}`,
+        label: `${product.sku || "N/A"} — ${
+          product.name || "Unnamed product"
+        }`,
         searchText: [
           product.sku,
           product.name,
           product.brand,
           product.category,
+          product.barcode,
         ]
           .filter(Boolean)
           .join(" "),
@@ -414,14 +421,12 @@ export default function StockAdjustmentsPage() {
     () =>
       activeWarehouses.map((warehouse) => ({
         value: String(warehouse.id),
-        label: `${warehouse.name}${warehouse.code ? ` (${warehouse.code})` : ""}`,
-        searchText: [
-          warehouse.name,
-          warehouse.code,
-          warehouse.address,
-        ]
-          .filter(Boolean)
-          .join(" "),
+        label: `${warehouse.name}${
+          warehouse.code ? ` (${warehouse.code})` : ""
+        }`,
+        searchText: `${warehouse.name} ${warehouse.code || ""} ${
+          warehouse.address || ""
+        }`,
       })),
     [activeWarehouses]
   );
@@ -431,14 +436,10 @@ export default function StockAdjustmentsPage() {
       bins.map((bin) => ({
         value: String(bin.id),
         label: bin.label,
-        searchText: bin.searchText || bin.label,
+        searchText: bin.searchText,
       })),
     [bins]
   );
-
-  /* =======================================================
-     HISTORY SUMMARY
-  ======================================================= */
 
   const totalAdjustments = adjustments.length;
 
@@ -455,10 +456,12 @@ export default function StockAdjustmentsPage() {
   );
 
   /* =======================================================
-     LOAD ADJUSTMENT HISTORY
+     LOAD HISTORY
   ======================================================= */
 
   const loadHistory = useCallback(async () => {
+    if (!canViewInventory) return;
+
     setHistoryLoading(true);
 
     try {
@@ -480,10 +483,35 @@ export default function StockAdjustmentsPage() {
     } finally {
       setHistoryLoading(false);
     }
-  }, []);
+  }, [canViewInventory]);
 
   /* =======================================================
-     INITIALIZE PERMISSIONS, PRODUCTS AND WAREHOUSES
+     LOAD WAREHOUSES
+  ======================================================= */
+
+  const loadWarehouses = useCallback(async () => {
+    if (!canViewWarehouses) {
+      setWarehouses([]);
+      return;
+    }
+
+    const response = await fetch("/api/warehouses", {
+      cache: "no-store",
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || data.success === false) {
+      throw new Error(data.message || "Unable to load warehouses.");
+    }
+
+    setWarehouses(getWarehouses(data));
+  }, [canViewWarehouses]);
+
+  /* =======================================================
+     INITIAL DATA
+     Permissions are loaded FIRST.
+     Protected data is fetched only after permission checks.
   ======================================================= */
 
   useEffect(() => {
@@ -493,65 +521,110 @@ export default function StockAdjustmentsPage() {
       try {
         setError("");
 
-        const [
-          permissionResponse,
-          productResponse,
-          warehouseResponse,
-        ] = await Promise.all([
-          fetch("/api/permissions/current", {
-            cache: "no-store",
-          }),
+        // Step 1: Load permissions before requesting protected data.
+        const permissionResponse = await fetch(
+          "/api/permissions/current",
+          { cache: "no-store" }
+        );
 
-          fetch("/api/inventory?status=ACTIVE&limit=all", {
-            cache: "no-store",
-          }),
-
-          fetch("/api/warehouses", {
-            cache: "no-store",
-          }),
-        ]);
-
-        const [
-          permissionData,
-          productData,
-          warehouseData,
-        ] = await Promise.all([
-          permissionResponse.json(),
-          productResponse.json(),
-          warehouseResponse.json(),
-        ]);
+        const permissionData = await permissionResponse.json();
 
         if (!permissionResponse.ok || !permissionData.success) {
           throw new Error("Unable to verify permissions.");
         }
 
-        if (!productResponse.ok || !productData.success) {
-          throw new Error(
-            productData.message || "Unable to load products."
+        if (cancelled) return;
+
+        const loadedPermissions = Array.isArray(
+          permissionData.permissions
+        )
+          ? permissionData.permissions
+          : [];
+
+        setPermissions(loadedPermissions);
+
+        const inventoryView = hasPermission(
+          loadedPermissions,
+          "inventory",
+          "view"
+        );
+
+        const inventoryUpdate = hasPermission(
+          loadedPermissions,
+          "inventory",
+          "update"
+        );
+
+        const warehouseView = hasPermission(
+          loadedPermissions,
+          "warehouses",
+          "view"
+        );
+
+        // Without inventory.view, do not request inventory data.
+        if (!inventoryView) return;
+
+        // Step 2: Request only the data this user is allowed to access.
+        const requests = [];
+
+        if (inventoryUpdate) {
+          requests.push(
+            fetch("/api/inventory?status=ACTIVE&limit=all", {
+              cache: "no-store",
+            }).then(async (response) => {
+              const data = await response.json();
+
+              if (!response.ok || !data.success) {
+                throw new Error(
+                  data.message || "Unable to load products."
+                );
+              }
+
+              return {
+                type: "products",
+                data,
+              };
+            })
           );
         }
 
-        if (!warehouseResponse.ok || warehouseData.success === false) {
-          throw new Error(
-            warehouseData.message || "Unable to load warehouses."
+        if (warehouseView) {
+          requests.push(
+            fetch("/api/warehouses", {
+              cache: "no-store",
+            }).then(async (response) => {
+              const data = await response.json();
+
+              if (!response.ok || data.success === false) {
+                throw new Error(
+                  data.message || "Unable to load warehouses."
+                );
+              }
+
+              return {
+                type: "warehouses",
+                data,
+              };
+            })
           );
         }
+
+        const results = await Promise.all(requests);
 
         if (cancelled) return;
 
-        setPermissions(permissionData.permissions || []);
-        setProducts(productData.products || []);
+        for (const result of results) {
+          if (result.type === "products") {
+            setProducts(getProducts(result.data));
+          }
 
-        setWarehouses(
-          warehouseData.warehouses ||
-            warehouseData.data?.warehouses ||
-            (Array.isArray(warehouseData) ? warehouseData : [])
-        );
+          if (result.type === "warehouses") {
+            setWarehouses(getWarehouses(result.data));
+          }
+        }
       } catch (err) {
         if (!cancelled) {
-          setError(
-            err.message || "Unable to initialize stock adjustments."
-          );
+          setError(err.message || "Unable to initialize the page.");
         }
       } finally {
         if (!cancelled) {
@@ -568,16 +641,14 @@ export default function StockAdjustmentsPage() {
   }, []);
 
   /* =======================================================
-     LOAD BINS WHEN WAREHOUSE CHANGES
+     LOAD RACKS AND BINS FOR SELECTED WAREHOUSE
   ======================================================= */
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const timer = setTimeout(async () => {
-      if (!form.warehouseId) {
+  const loadWarehouseLocations = useCallback(
+    async (warehouseId) => {
+      if (!canViewWarehouses || !warehouseId) {
+        setRacks([]);
         setBins([]);
-        setBinsLoading(false);
         return;
       }
 
@@ -586,7 +657,7 @@ export default function StockAdjustmentsPage() {
       try {
         const response = await fetch(
           `/api/warehouse-locations?warehouseId=${encodeURIComponent(
-            form.warehouseId
+            warehouseId
           )}`,
           { cache: "no-store" }
         );
@@ -595,72 +666,68 @@ export default function StockAdjustmentsPage() {
 
         if (!response.ok || data.success === false) {
           throw new Error(
-            data.message || "Unable to load warehouse bins."
+            data.message || "Unable to load warehouse locations."
           );
         }
 
-        const list = (data.racks || [])
-          .filter((rack) => rack.is_active)
-          .flatMap((rack) =>
-            (rack.bins || [])
-              .filter((bin) => bin.is_active)
-              .map((bin) => ({
-                id: bin.id,
-                label: `${rack.code} / ${bin.code}`,
-                searchText: [
-                  rack.code,
-                  rack.name,
-                  bin.code,
-                  bin.name,
-                ]
-                  .filter(Boolean)
-                  .join(" "),
-              }))
-          );
+        const loadedRacks = getRacks(data).filter(
+          (rack) => rack.is_active !== false
+        );
 
-        if (!cancelled) {
-          setBins(list);
-        }
+        const flattenedBins = loadedRacks.flatMap((rack) =>
+          (rack.bins || [])
+            .filter((bin) => bin.is_active !== false)
+            .map((bin) => ({
+              id: bin.id,
+              rackId: rack.id,
+              label: `${rack.code || rack.name} / ${
+                bin.code || bin.name
+              }`,
+              searchText: [
+                rack.code,
+                rack.name,
+                bin.code,
+                bin.name,
+              ]
+                .filter(Boolean)
+                .join(" "),
+            }))
+        );
+
+        setRacks(loadedRacks);
+        setBins(flattenedBins);
       } catch (err) {
-        if (!cancelled) {
-          setBins([]);
-          setError(
-            err.message || "Unable to load warehouse bins."
-          );
-        }
+        setRacks([]);
+        setBins([]);
+        setError(
+          err.message || "Unable to load warehouse locations."
+        );
       } finally {
-        if (!cancelled) {
-          setBinsLoading(false);
-        }
+        setBinsLoading(false);
       }
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [form.warehouseId]);
-
-  /* =======================================================
-     LOAD HISTORY AFTER PERMISSION CHECK
-  ======================================================= */
+    },
+    [canViewWarehouses]
+  );
 
   useEffect(() => {
-    if (!canView) return;
+    if (!loading && canViewWarehouses) {
+      loadWarehouseLocations(form.warehouseId);
+    } else {
+      setRacks([]);
+      setBins([]);
+    }
+  }, [
+    form.warehouseId,
+    canViewWarehouses,
+    loading,
+    loadWarehouseLocations,
+  ]);
 
-    let cancelled = false;
-
-    const timer = setTimeout(() => {
-      if (!cancelled) {
-        loadHistory();
-      }
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [canView, loadHistory]);
+  useEffect(() => {
+    if (!loading && canViewInventory) {
+      loadHistory();
+    }
+  }, [loading, canViewInventory, loadHistory]);
 
   /* =======================================================
      FORM HANDLERS
@@ -675,10 +742,6 @@ export default function StockAdjustmentsPage() {
       ...(name === "warehouseId" ? { binId: "" } : {}),
     }));
 
-    if (name === "warehouseId") {
-      setBins([]);
-    }
-
     setError("");
     setMessage("");
   }
@@ -690,23 +753,201 @@ export default function StockAdjustmentsPage() {
       ...(name === "warehouseId" ? { binId: "" } : {}),
     }));
 
-    if (name === "warehouseId") {
-      setBins([]);
-    }
-
     setError("");
     setMessage("");
   }
 
   function resetForm() {
     setForm(initialForm);
+    setRacks([]);
     setBins([]);
     setError("");
     setMessage("");
   }
 
   /* =======================================================
-     SUBMIT STOCK ADJUSTMENT
+     CREATE WAREHOUSE
+  ======================================================= */
+
+  async function createWarehouse(event) {
+    event.preventDefault();
+
+    if (!canRegisterWarehouse) {
+      setError(
+        "You need warehouses.view and warehouses.create permission to create a warehouse."
+      );
+      return;
+    }
+
+    if (!warehouseForm.name.trim() || !warehouseForm.code.trim()) {
+      setError("Enter both warehouse name and warehouse code.");
+      return;
+    }
+
+    setCreating(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/warehouses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: warehouseForm.name.trim(),
+          code: warehouseForm.code.trim(),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to create warehouse.");
+      }
+
+      await loadWarehouses();
+
+      const newWarehouseId =
+        data.warehouse?.id || data.data?.warehouse?.id;
+
+      if (newWarehouseId) {
+        setForm((previous) => ({
+          ...previous,
+          warehouseId: String(newWarehouseId),
+          binId: "",
+        }));
+      }
+
+      setWarehouseForm(initialWarehouseForm);
+      setModal("");
+      setMessage(data.message || "Warehouse created successfully.");
+    } catch (err) {
+      setError(err.message || "Unable to create warehouse.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  /* =======================================================
+     CREATE RACK
+  ======================================================= */
+
+  async function createRack(event) {
+    event.preventDefault();
+
+    if (!canRegisterLocation) {
+      setError(
+        "You need warehouses.view and warehouses.create permission to create racks."
+      );
+      return;
+    }
+
+    if (!form.warehouseId) {
+      setError("Select a warehouse first.");
+      return;
+    }
+
+    if (!rackForm.name.trim() || !rackForm.code.trim()) {
+      setError("Enter both rack name and rack code.");
+      return;
+    }
+
+    setCreating(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/warehouse-locations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          warehouseId: Number(form.warehouseId),
+          name: rackForm.name.trim(),
+          code: rackForm.code.trim(),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to create rack.");
+      }
+
+      await loadWarehouseLocations(form.warehouseId);
+
+      setRackForm(initialRackForm);
+      setModal("");
+      setMessage(data.message || "Rack created successfully.");
+    } catch (err) {
+      setError(err.message || "Unable to create rack.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  /* =======================================================
+     CREATE BIN
+  ======================================================= */
+
+  async function createBin(event) {
+    event.preventDefault();
+
+    if (!canRegisterLocation) {
+      setError(
+        "You need warehouses.view and warehouses.create permission to create bins."
+      );
+      return;
+    }
+
+    if (!form.warehouseId) {
+      setError("Select a warehouse first.");
+      return;
+    }
+
+    if (
+      !binForm.rackId ||
+      !binForm.name.trim() ||
+      !binForm.code.trim()
+    ) {
+      setError("Select a rack and enter bin name and code.");
+      return;
+    }
+
+    setCreating(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/warehouse-locations/bins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          warehouseId: Number(form.warehouseId),
+          rackId: Number(binForm.rackId),
+          name: binForm.name.trim(),
+          code: binForm.code.trim(),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to create bin.");
+      }
+
+      await loadWarehouseLocations(form.warehouseId);
+
+      setBinForm(initialBinForm);
+      setModal("");
+      setMessage(data.message || "Bin created successfully.");
+    } catch (err) {
+      setError(err.message || "Unable to create bin.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  /* =======================================================
+     SUBMIT ADJUSTMENT
   ======================================================= */
 
   async function submitAdjustment(event) {
@@ -716,44 +957,45 @@ export default function StockAdjustmentsPage() {
     setMessage("");
 
     if (!canAdjust) {
-      setError("You do not have permission to adjust inventory.");
+      setError("You do not have inventory.update permission.");
+      return;
+    }
+
+    if (!canViewWarehouses) {
+      setError(
+        "You need warehouses.view permission to select a warehouse and stock location."
+      );
       return;
     }
 
     if (!form.productId) {
-      setError("Please select a product.");
+      setError("Select a product.");
       return;
     }
 
     if (!form.warehouseId) {
-      setError("Please select a warehouse.");
+      setError("Select a warehouse.");
       return;
     }
 
-    if (
-      !form.binId ||
-      !bins.some((bin) => String(bin.id) === String(form.binId))
-    ) {
-      setError(
-        "Select an active rack and bin before adjusting stock."
-      );
+    if (!form.binId) {
+      setError("Select an active rack and bin.");
       return;
     }
+
+    const quantity = Number(form.quantityChange);
 
     if (
       form.quantityChange === "" ||
-      !Number.isFinite(Number(form.quantityChange)) ||
-      Number(form.quantityChange) === 0 ||
-      !Number.isInteger(Number(form.quantityChange))
+      !Number.isInteger(quantity) ||
+      quantity === 0
     ) {
-      setError(
-        "Enter a valid non-zero whole-number quantity change."
-      );
+      setError("Enter a non-zero whole-number quantity.");
       return;
     }
 
     if (!form.reason.trim()) {
-      setError("Please provide a reason for this adjustment.");
+      setError("Enter a reason for this adjustment.");
       return;
     }
 
@@ -762,9 +1004,7 @@ export default function StockAdjustmentsPage() {
     try {
       const response = await fetch("/api/inventory/adjustments", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
 
@@ -781,6 +1021,7 @@ export default function StockAdjustmentsPage() {
       );
 
       setForm(initialForm);
+      setRacks([]);
       setBins([]);
 
       await loadHistory();
@@ -792,66 +1033,68 @@ export default function StockAdjustmentsPage() {
   }
 
   /* =======================================================
-     PAGE STATES
+     LOADING AND PERMISSIONS
   ======================================================= */
 
   if (loading) {
-    return <LoadingPage />;
+    return (
+      <main className="min-h-screen bg-slate-50 p-5 md:p-8">
+        <div className="mx-auto max-w-7xl animate-pulse space-y-5">
+          <div className="h-10 w-48 rounded-lg bg-slate-200" />
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="h-28 rounded-2xl bg-slate-200" />
+            <div className="h-28 rounded-2xl bg-slate-200" />
+            <div className="h-28 rounded-2xl bg-slate-200" />
+          </div>
+
+          <div className="h-96 rounded-2xl bg-slate-200" />
+        </div>
+      </main>
+    );
   }
 
-  if (!canView) {
-    return <AccessDenied />;
+  if (!canViewInventory) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-5">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <h1 className="text-xl font-bold text-slate-900">
+            Access denied
+          </h1>
+
+          <p className="mt-2 text-sm text-slate-500">
+            You do not have inventory.view permission to view inventory
+            adjustments.
+          </p>
+
+          <Link
+            href="/dashboard/inventory"
+            className="mt-6 inline-flex rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            Back to inventory
+          </Link>
+        </div>
+      </main>
+    );
   }
 
   /* =======================================================
-     PAGE UI
+     PAGE
   ======================================================= */
 
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-5 md:px-7 md:py-8">
       <div className="mx-auto max-w-7xl space-y-6">
+        {/* BACK LINK */}
 
-        {/* PAGE HEADER */}
-
-        <section className="overflow-hidden rounded-2xl bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 shadow-sm">
-          <div className="px-5 py-6 sm:px-8 sm:py-8">
-
-            {/* BACK BUTTON INSIDE DARK HEADER - TOP LEFT */}
-
-            <div className="mb-6">
-              <Link
-                href="/dashboard/inventory"
-                className="inline-flex items-center justify-center rounded-xl border border-blue-400/30 bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-600"
-              >
-                Back to inventory
-              </Link>
-            </div>
-
-            {/* HEADER CONTENT */}
-
-            <div className="max-w-2xl">
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-300">
-                Inventory management
-              </p>
-
-              <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                Stock adjustments
-              </h1>
-
-              <p className="mt-2 text-sm leading-6 text-slate-300 sm:text-base">
-                Manage stock corrections across warehouses, racks and bins
-                with a complete adjustment record.
-              </p>
-            </div>
-          </div>
-
-          <div className="border-t border-white/10 bg-white/5 px-5 py-3 sm:px-8">
-            <p className="text-xs text-slate-300">
-              All stock changes are recorded with a reason, user and
-              timestamp.
-            </p>
-          </div>
-        </section>
+        <div>
+          <Link
+            href="/dashboard/warehouses"
+            className="inline-flex rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50"
+          >
+            Back to warehouse
+          </Link>
+        </div>
 
         {/* ALERTS */}
 
@@ -864,7 +1107,6 @@ export default function StockAdjustmentsPage() {
               <p className="text-sm font-bold text-red-800">
                 Unable to complete request
               </p>
-
               <p className="mt-1 text-sm text-red-700">{error}</p>
             </div>
 
@@ -885,12 +1127,9 @@ export default function StockAdjustmentsPage() {
           >
             <div>
               <p className="text-sm font-bold text-emerald-900">
-                Adjustment completed successfully
+                Successfully completed
               </p>
-
-              <p className="mt-1 text-sm text-emerald-800">
-                {message}
-              </p>
+              <p className="mt-1 text-sm text-emerald-800">{message}</p>
             </div>
 
             <button
@@ -903,62 +1142,67 @@ export default function StockAdjustmentsPage() {
           </div>
         )}
 
-        {/* HISTORY SUMMARY */}
+        {/* SUMMARY */}
 
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <section className="grid gap-4 sm:grid-cols-3">
           <StatCard
-            title="Recorded adjustments"
+            title="Total adjustments"
             value={totalAdjustments.toLocaleString("en-US")}
-            description="Latest loaded records"
-            variant="blue"
+            description="Recorded transactions"
           />
 
           <StatCard
-            title="Units added"
+            title="Stock added"
             value={totalAdded.toLocaleString("en-US")}
-            description="Positive stock changes"
+            description="Positive adjustments"
             variant="green"
           />
 
           <StatCard
-            title="Units removed"
+            title="Stock removed"
             value={totalRemoved.toLocaleString("en-US")}
-            description="Negative stock changes"
+            description="Negative adjustments"
             variant="red"
           />
         </section>
 
-        {/* NEW ADJUSTMENT FORM */}
+        {/* ADJUSTMENT FORM */}
 
-        <section className="relative rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-100 bg-white px-5 py-5 sm:px-7">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Create new adjustment
-                </h2>
+        <section className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="border-b border-slate-100 px-5 py-5 sm:px-7">
+            <h2 className="text-lg font-bold text-slate-900">
+              Create stock adjustment
+            </h2>
 
-                <p className="mt-1 text-sm text-slate-500">
-                  Select the product and exact bin, then enter the quantity
-                  correction.
-                </p>
-              </div>
-
-              <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
-                Stock correction
-              </span>
-            </div>
+            <p className="mt-1 text-sm text-slate-500">
+              Choose a product, warehouse and bin, then enter the quantity
+              correction.
+            </p>
           </div>
 
           {!canAdjust && (
             <div className="mx-5 mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:mx-7">
               <p className="text-sm font-bold text-amber-900">
-                View-only access
+                View-only inventory access
               </p>
 
               <p className="mt-1 text-sm text-amber-800">
                 You can view adjustment history, but you do not have
-                inventory update permission.
+                inventory.update permission to submit stock changes.
+              </p>
+            </div>
+          )}
+
+          {canAdjust && !canViewWarehouses && (
+            <div className="mx-5 mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:mx-7">
+              <p className="text-sm font-bold text-amber-900">
+                Warehouse access required
+              </p>
+
+              <p className="mt-1 text-sm text-amber-800">
+                You have permission to adjust inventory, but you need
+                warehouses.view permission to select a warehouse, rack and
+                bin.
               </p>
             </div>
           )}
@@ -967,157 +1211,124 @@ export default function StockAdjustmentsPage() {
             onSubmit={submitAdjustment}
             className="space-y-7 p-5 sm:p-7"
           >
-            {/* PRODUCT AND WAREHOUSE */}
+            {/* PRODUCT */}
 
             <section>
-              <div className="mb-4">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Product and warehouse
-                </h3>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Identify the product and the warehouse where stock is
-                  stored.
-                </p>
-              </div>
+              <h3 className="mb-4 text-sm font-bold text-slate-900">
+                Product selection
+              </h3>
 
               <div className="grid gap-5 md:grid-cols-2">
-                <div className="text-sm">
-                  <span className={labelClass}>Product *</span>
+                <div>
+                  <label className={labelClass}>Product *</label>
 
-                  <SearchableDropdown
+                  <SearchableSelect
                     label="Product"
                     value={form.productId}
                     options={productOptions}
                     onChange={(value) =>
                       updateDropdownField("productId", value)
                     }
-                    placeholder="Search or select a product"
-                    disabled={!canAdjust}
-                    emptyMessage="No matching products found."
+                    placeholder="Search by product name or SKU"
+                    disabled={!canSubmitAdjustment}
                   />
 
-                  <span className="mt-1.5 block text-xs text-slate-400">
-                    Products available:{" "}
-                    {products.length.toLocaleString("en-US")} (Unlimited)
-                  </span>
+                  <p className="mt-1.5 text-xs text-slate-400">
+                    {products.length.toLocaleString("en-US")} products loaded.
+                  </p>
                 </div>
 
-                <div className="text-sm">
-                  <span className={labelClass}>Warehouse *</span>
+                {selectedProduct && (
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">
+                      Selected product
+                    </p>
 
-                  <SearchableDropdown
+                    <p className="mt-1 font-bold text-slate-900">
+                      {selectedProduct.name}
+                    </p>
+
+                    <p className="mt-1 text-xs text-slate-600">
+                      SKU: {selectedProduct.sku || "N/A"}
+                    </p>
+
+                    {selectedProduct.brand && (
+                      <p className="mt-1 text-xs text-slate-600">
+                        Brand: {selectedProduct.brand}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <div className="border-t border-slate-100" />
+
+            {/* WAREHOUSE */}
+
+            <section>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Warehouse selection
+                  </h3>
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    Select an existing warehouse or create a new one.
+                  </p>
+                </div>
+
+                {canRegisterWarehouse && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWarehouseForm(initialWarehouseForm);
+                      setModal("warehouse");
+                    }}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Create warehouse
+                  </button>
+                )}
+              </div>
+
+              {canViewWarehouses ? (
+                <div className="max-w-xl">
+                  <label className={labelClass}>Warehouse *</label>
+
+                  <SearchableSelect
                     label="Warehouse"
                     value={form.warehouseId}
                     options={warehouseOptions}
                     onChange={(value) =>
                       updateDropdownField("warehouseId", value)
                     }
-                    placeholder="Search or select a warehouse"
-                    disabled={!canAdjust}
-                    emptyMessage="No matching warehouses found."
+                    placeholder="Search or select warehouse"
+                    disabled={!canSubmitAdjustment}
                   />
 
-                  <span className="mt-1.5 block text-xs text-slate-400">
+                  <p className="mt-1.5 text-xs text-slate-400">
                     {activeWarehouses.length} active warehouses available.
-                  </span>
+                  </p>
+
+                  {activeWarehouses.length === 0 && (
+                    <p className="mt-2 text-sm text-amber-700">
+                      No active warehouses are available.
+                      {canRegisterWarehouse
+                        ? " Create a warehouse to continue."
+                        : " Contact your administrator for warehouse access."}
+                    </p>
+                  )}
                 </div>
-              </div>
-
-              {selectedProduct && (
-                <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">
-                    Selected product
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="text-sm font-semibold text-slate-800">
+                    Warehouse list unavailable
                   </p>
 
-                  <p className="mt-1 font-bold text-slate-900">
-                    {selectedProduct.name}
-                  </p>
-
-                  <p className="mt-1 text-xs text-slate-500">
-                    SKU: {selectedProduct.sku}
-                  </p>
-                </div>
-              )}
-            </section>
-
-            <div className="border-t border-slate-100" />
-
-            {/* BIN SELECTION */}
-
-            <section>
-              <div className="mb-4">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Stock location
-                </h3>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Select the exact active rack and bin where the adjustment
-                  should be applied.
-                </p>
-              </div>
-
-              <div className="text-sm">
-                <span className={labelClass}>Rack / Bin *</span>
-
-                <SearchableDropdown
-                  label="Rack / Bin"
-                  value={form.binId}
-                  options={binOptions}
-                  onChange={(value) =>
-                    updateDropdownField("binId", value)
-                  }
-                  placeholder={
-                    binsLoading
-                      ? "Loading warehouse bins..."
-                      : !form.warehouseId
-                        ? "Select a warehouse first"
-                        : bins.length === 0
-                          ? "No active bins available"
-                          : "Search or select a rack / bin"
-                  }
-                  disabled={
-                    !canAdjust ||
-                    !form.warehouseId ||
-                    binsLoading ||
-                    bins.length === 0
-                  }
-                  loading={binsLoading}
-                  emptyMessage="No matching active rack / bins found."
-                />
-
-                <span className="mt-1.5 block text-xs text-slate-400">
-                  {binsLoading
-                    ? "Retrieving active warehouse bins."
-                    : `${bins.length} active bins available in the selected warehouse.`}
-                </span>
-              </div>
-
-              {selectedWarehouse && selectedBin && (
-                <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
-                    Selected stock location
-                  </p>
-
-                  <p className="mt-2 font-bold text-emerald-950">
-                    {selectedWarehouse.name}
-                  </p>
-
-                  <p className="mt-1 text-sm text-emerald-800">
-                    {selectedBin.label}
-                  </p>
-                </div>
-              )}
-
-              {form.warehouseId && !binsLoading && bins.length === 0 && (
-                <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                  <p className="text-sm font-semibold text-amber-900">
-                    No active bins found
-                  </p>
-
-                  <p className="mt-1 text-sm leading-5 text-amber-800">
-                    Create an active rack and bin for this warehouse before
-                    submitting a stock adjustment.
+                  <p className="mt-1 text-sm text-slate-500">
+                    You do not have warehouses.view permission. Contact your
+                    administrator if you need to select a warehouse.
                   </p>
                 </div>
               )}
@@ -1125,19 +1336,151 @@ export default function StockAdjustmentsPage() {
 
             <div className="border-t border-slate-100" />
 
-            {/* QUANTITY CHANGE */}
+            {/* RACK AND BIN */}
 
             <section>
               <div className="mb-4">
                 <h3 className="text-sm font-bold text-slate-900">
-                  Quantity correction
+                  Rack and bin location
                 </h3>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  Enter a positive number to add stock or a negative number
-                  to remove stock.
+                  Choose the exact location where the stock correction will
+                  be recorded.
                 </p>
               </div>
+
+              {canViewWarehouses ? (
+                <>
+                  <div className="mb-4 flex flex-wrap gap-3">
+                    {canRegisterLocation && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!form.warehouseId || !canSubmitAdjustment}
+                          onClick={() => {
+                            setRackForm(initialRackForm);
+                            setModal("rack");
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Create rack
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={
+                            !form.warehouseId ||
+                            !canSubmitAdjustment ||
+                            racks.length === 0
+                          }
+                          onClick={() => {
+                            setBinForm({
+                              ...initialBinForm,
+                              rackId: racks[0]?.id
+                                ? String(racks[0].id)
+                                : "",
+                            });
+
+                            setModal("bin");
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Create bin
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="max-w-xl">
+                    <label className={labelClass}>Rack / Bin *</label>
+
+                    <SearchableSelect
+                      label="Rack / Bin"
+                      value={form.binId}
+                      options={binOptions}
+                      onChange={(value) =>
+                        updateDropdownField("binId", value)
+                      }
+                      placeholder={
+                        !form.warehouseId
+                          ? "Select a warehouse first"
+                          : binsLoading
+                            ? "Loading locations..."
+                            : bins.length
+                              ? "Search or select rack / bin"
+                              : "No active bins available"
+                      }
+                      disabled={
+                        !canSubmitAdjustment ||
+                        !form.warehouseId ||
+                        binsLoading ||
+                        bins.length === 0
+                      }
+                      loading={binsLoading}
+                    />
+
+                    <p className="mt-1.5 text-xs text-slate-400">
+                      {binsLoading
+                        ? "Loading active rack and bin locations."
+                        : `${bins.length} active bins available.`}
+                    </p>
+                  </div>
+
+                  {form.warehouseId &&
+                    !binsLoading &&
+                    bins.length === 0 && (
+                      <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                        <p className="text-sm font-semibold text-amber-900">
+                          No active bins found
+                        </p>
+
+                        <p className="mt-1 text-sm text-amber-800">
+                          {canRegisterLocation
+                            ? "Create a rack first, then create a bin inside that rack."
+                            : "Contact your administrator to create a rack and bin for this warehouse."}
+                        </p>
+                      </div>
+                    )}
+
+                  {selectedWarehouse && selectedBin && (
+                    <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                        Selected stock location
+                      </p>
+
+                      <p className="mt-1 font-bold text-emerald-950">
+                        {selectedWarehouse.name}
+                      </p>
+
+                      <p className="mt-1 text-sm text-emerald-800">
+                        {selectedBin.label}
+                      </p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="text-sm font-semibold text-slate-800">
+                    Rack and bin selection unavailable
+                  </p>
+
+                  <p className="mt-1 text-sm text-slate-500">
+                    warehouses.view permission is required to view and select
+                    warehouse locations.
+                  </p>
+                </div>
+              )}
+            </section>
+
+            <div className="border-t border-slate-100" />
+
+            {/* QUANTITY */}
+
+            <section>
+              <h3 className="mb-4 text-sm font-bold text-slate-900">
+                Quantity correction
+              </h3>
 
               <div className="grid gap-5 md:grid-cols-2">
                 <label className="text-sm">
@@ -1149,14 +1492,15 @@ export default function StockAdjustmentsPage() {
                     step="1"
                     value={form.quantityChange}
                     onChange={updateField}
+                    disabled={!canSubmitAdjustment}
                     required
-                    disabled={!canAdjust}
                     placeholder="Example: 5 or -2"
                     className={inputClass}
                   />
 
                   <span className="mt-1.5 block text-xs text-slate-400">
-                    Only non-zero whole numbers are accepted.
+                    Positive number adds stock. Negative number removes
+                    stock.
                   </span>
                 </label>
 
@@ -1172,17 +1516,17 @@ export default function StockAdjustmentsPage() {
                       </p>
 
                       <p className="mt-1 text-xs text-emerald-700">
-                        This adjustment will increase stock.
+                        Stock quantity will increase.
                       </p>
                     </>
                   ) : Number(form.quantityChange) < 0 ? (
                     <>
-                      <p className="mt-2 text-2xl font-bold text-red-700">
+                      <p className="mt-2 text-2xl font-bold text-rose-700">
                         {Number(form.quantityChange).toLocaleString("en-US")}
                       </p>
 
-                      <p className="mt-1 text-xs text-red-700">
-                        This adjustment will decrease stock.
+                      <p className="mt-1 text-xs text-rose-700">
+                        Stock quantity will decrease.
                       </p>
                     </>
                   ) : (
@@ -1192,7 +1536,7 @@ export default function StockAdjustmentsPage() {
                       </p>
 
                       <p className="mt-1 text-xs text-slate-500">
-                        Enter a quantity to preview the adjustment.
+                        Enter a quantity to preview the correction.
                       </p>
                     </>
                   )}
@@ -1202,18 +1546,12 @@ export default function StockAdjustmentsPage() {
 
             <div className="border-t border-slate-100" />
 
-            {/* REASON AND REFERENCE */}
+            {/* REASON */}
 
             <section>
-              <div className="mb-4">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Adjustment documentation
-                </h3>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Record why the correction is required for audit purposes.
-                </p>
-              </div>
+              <h3 className="mb-4 text-sm font-bold text-slate-900">
+                Adjustment documentation
+              </h3>
 
               <div className="grid gap-5">
                 <label className="text-sm">
@@ -1223,8 +1561,8 @@ export default function StockAdjustmentsPage() {
                     name="reason"
                     value={form.reason}
                     onChange={updateField}
+                    disabled={!canSubmitAdjustment}
                     required
-                    disabled={!canAdjust}
                     maxLength={2000}
                     rows={4}
                     placeholder="Explain why this stock adjustment is necessary..."
@@ -1243,57 +1581,54 @@ export default function StockAdjustmentsPage() {
                     name="reference"
                     value={form.reference}
                     onChange={updateField}
-                    disabled={!canAdjust}
+                    disabled={!canSubmitAdjustment}
                     maxLength={150}
-                    placeholder="Stock count / document reference"
+                    placeholder="Stock count or document reference"
                     className={inputClass}
                   />
-
-                  <span className="mt-1.5 block text-xs text-slate-400">
-                    Add an audit document number or stock-count reference.
-                  </span>
                 </label>
               </div>
             </section>
 
-            {/* FORM FOOTER */}
+            {/* SUBMIT */}
 
-            <div className="flex flex-col-reverse justify-between gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center">
-              <p className="max-w-lg text-xs leading-5 text-slate-500">
-                Please verify the product, warehouse, bin and quantity.
-                Submitted adjustments are recorded in the adjustment history.
-              </p>
+{canAdjust && (
+  <div className="flex flex-col-reverse justify-between gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center">
+    <p className="max-w-lg text-xs leading-5 text-slate-500">
+      Check the selected product, warehouse, bin and quantity before
+      submitting. Submitted adjustments are recorded in the history.
+    </p>
 
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={resetForm}
-                  disabled={saving || !canAdjust}
-                  className="flex-1 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 sm:flex-none"
-                >
-                  Reset form
-                </button>
+    <div className="flex flex-wrap gap-3">
+      <button
+        type="button"
+        onClick={resetForm}
+        disabled={saving}
+        className="flex-1 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:flex-none"
+      >
+        Reset form
+      </button>
 
-                <button
-                  type="submit"
-                  disabled={
-                    saving ||
-                    !canAdjust ||
-                    binsLoading ||
-                    !form.productId ||
-                    !form.warehouseId ||
-                    !form.binId ||
-                    !form.reason.trim() ||
-                    !form.quantityChange ||
-                    !Number.isInteger(Number(form.quantityChange)) ||
-                    Number(form.quantityChange) === 0
-                  }
-                  className="flex-1 rounded-xl bg-blue-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-800 hover:shadow-md disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none sm:flex-none"
-                >
-                  {saving ? "Saving adjustment..." : "Submit adjustment"}
-                </button>
-              </div>
-            </div>
+      <button
+        type="submit"
+        disabled={
+          saving ||
+          binsLoading ||
+          !form.productId ||
+          !form.warehouseId ||
+          !form.binId ||
+          !form.reason.trim() ||
+          !form.quantityChange ||
+          !Number.isInteger(Number(form.quantityChange)) ||
+          Number(form.quantityChange) === 0
+        }
+        className="flex-1 rounded-xl bg-blue-700 px-6 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 sm:flex-none"
+      >
+        {saving ? "Saving adjustment..." : "Submit adjustment"}
+      </button>
+    </div>
+  </div>
+)}
           </form>
         </section>
 
@@ -1307,7 +1642,7 @@ export default function StockAdjustmentsPage() {
               </h2>
 
               <p className="mt-1 text-sm text-slate-500">
-                Latest 200 recorded stock adjustments.
+                Previously recorded stock adjustments.
               </p>
             </div>
 
@@ -1320,7 +1655,7 @@ export default function StockAdjustmentsPage() {
                 type="button"
                 onClick={loadHistory}
                 disabled={historyLoading}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 {historyLoading ? "Refreshing..." : "Refresh"}
               </button>
@@ -1338,13 +1673,11 @@ export default function StockAdjustmentsPage() {
             </div>
           ) : adjustments.length > 0 ? (
             <>
-              {/* MOBILE HISTORY CARDS */}
-
               <div className="space-y-3 p-4 lg:hidden">
                 {adjustments.map((item) => (
                   <article
                     key={item.id}
-                    className="rounded-xl border border-slate-200 p-4 transition hover:border-slate-300"
+                    className="rounded-xl border border-slate-200 p-4"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -1372,24 +1705,20 @@ export default function StockAdjustmentsPage() {
 
                       <div>
                         <p className="text-xs text-slate-400">Warehouse</p>
-                        <p className="mt-1 text-sm font-medium text-slate-700">
+                        <p className="mt-1 text-sm text-slate-700">
                           {item.warehouse_name || "N/A"}
                         </p>
                       </div>
 
                       <div>
-                        <p className="text-xs text-slate-400">
-                          Before adjustment
-                        </p>
+                        <p className="text-xs text-slate-400">Before</p>
                         <p className="mt-1 font-semibold text-slate-800">
                           {item.quantity_before}
                         </p>
                       </div>
 
                       <div>
-                        <p className="text-xs text-slate-400">
-                          After adjustment
-                        </p>
+                        <p className="text-xs text-slate-400">After</p>
                         <p className="mt-1 font-semibold text-slate-800">
                           {item.quantity_after}
                         </p>
@@ -1423,8 +1752,6 @@ export default function StockAdjustmentsPage() {
                 ))}
               </div>
 
-              {/* DESKTOP HISTORY TABLE */}
-
               <div className="hidden overflow-x-auto lg:block">
                 <table className="w-full min-w-[1050px] text-left text-sm">
                   <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -1443,10 +1770,7 @@ export default function StockAdjustmentsPage() {
 
                   <tbody className="divide-y divide-slate-100">
                     {adjustments.map((item) => (
-                      <tr
-                        key={item.id}
-                        className="transition hover:bg-slate-50/80"
-                      >
+                      <tr key={item.id} className="hover:bg-slate-50">
                         <td className="whitespace-nowrap px-5 py-4 text-slate-600">
                           {formatDate(item.created_at)}
                         </td>
@@ -1464,7 +1788,9 @@ export default function StockAdjustmentsPage() {
                         </td>
 
                         <td className="px-5 py-4 text-right">
-                          <AdjustmentAmount value={item.quantity_change} />
+                          <AdjustmentAmount
+                            value={item.quantity_change}
+                          />
                         </td>
 
                         <td className="px-5 py-4 text-right text-slate-600">
@@ -1510,6 +1836,236 @@ export default function StockAdjustmentsPage() {
           </div>
         </section>
       </div>
+
+      {/* CREATE WAREHOUSE MODAL */}
+
+      {modal === "warehouse" && canRegisterWarehouse && (
+        <Modal
+          title="Create new warehouse"
+          description="Register a new warehouse location."
+          onClose={() => setModal("")}
+        >
+          <form onSubmit={createWarehouse} className="space-y-4">
+            <label className="block text-sm">
+              <span className={labelClass}>Warehouse name *</span>
+
+              <input
+                value={warehouseForm.name}
+                onChange={(event) =>
+                  setWarehouseForm((previous) => ({
+                    ...previous,
+                    name: event.target.value,
+                  }))
+                }
+                placeholder="Example: Main Warehouse"
+                className={inputClass}
+                required
+              />
+            </label>
+
+            <label className="block text-sm">
+              <span className={labelClass}>Warehouse code *</span>
+
+              <input
+                value={warehouseForm.code}
+                onChange={(event) =>
+                  setWarehouseForm((previous) => ({
+                    ...previous,
+                    code: event.target.value.toUpperCase(),
+                  }))
+                }
+                placeholder="Example: MAIN"
+                className={inputClass}
+                required
+              />
+            </label>
+
+            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setModal("")}
+                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={creating}
+                className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                {creating ? "Creating..." : "Create warehouse"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* CREATE RACK MODAL */}
+
+      {modal === "rack" && canRegisterLocation && (
+        <Modal
+          title="Create rack"
+          description={`Add a rack to ${
+            selectedWarehouse?.name || "the selected warehouse"
+          }.`}
+          onClose={() => setModal("")}
+        >
+          <form onSubmit={createRack} className="space-y-4">
+            <label className="block text-sm">
+              <span className={labelClass}>Rack name *</span>
+
+              <input
+                value={rackForm.name}
+                onChange={(event) =>
+                  setRackForm((previous) => ({
+                    ...previous,
+                    name: event.target.value,
+                  }))
+                }
+                placeholder="Example: Rack A"
+                className={inputClass}
+                required
+              />
+            </label>
+
+            <label className="block text-sm">
+              <span className={labelClass}>Rack code *</span>
+
+              <input
+                value={rackForm.code}
+                onChange={(event) =>
+                  setRackForm((previous) => ({
+                    ...previous,
+                    code: event.target.value.toUpperCase(),
+                  }))
+                }
+                placeholder="Example: R-A"
+                className={inputClass}
+                required
+              />
+            </label>
+
+            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setModal("")}
+                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={creating}
+                className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                {creating ? "Creating..." : "Create rack"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* CREATE BIN MODAL */}
+
+      {modal === "bin" && canRegisterLocation && (
+        <Modal
+          title="Create bin"
+          description={`Add a bin to ${
+            selectedWarehouse?.name || "the selected warehouse"
+          }.`}
+          onClose={() => setModal("")}
+        >
+          <form onSubmit={createBin} className="space-y-4">
+            <label className="block text-sm">
+              <span className={labelClass}>Select rack *</span>
+
+              <select
+                value={binForm.rackId}
+                onChange={(event) =>
+                  setBinForm((previous) => ({
+                    ...previous,
+                    rackId: event.target.value,
+                  }))
+                }
+                className={inputClass}
+                required
+              >
+                <option value="">Select a rack</option>
+
+                {racks.map((rack) => (
+                  <option key={rack.id} value={rack.id}>
+                    {rack.code || rack.name} — {rack.name}
+                  </option>
+                ))}
+              </select>
+
+              {racks.length === 0 && (
+                <span className="mt-1.5 block text-xs text-amber-700">
+                  Create a rack in this warehouse before creating a bin.
+                </span>
+              )}
+            </label>
+
+            <label className="block text-sm">
+              <span className={labelClass}>Bin name *</span>
+
+              <input
+                value={binForm.name}
+                onChange={(event) =>
+                  setBinForm((previous) => ({
+                    ...previous,
+                    name: event.target.value,
+                  }))
+                }
+                placeholder="Example: Bin 01"
+                className={inputClass}
+                required
+              />
+            </label>
+
+            <label className="block text-sm">
+              <span className={labelClass}>Bin code *</span>
+
+              <input
+                value={binForm.code}
+                onChange={(event) =>
+                  setBinForm((previous) => ({
+                    ...previous,
+                    code: event.target.value.toUpperCase(),
+                  }))
+                }
+                placeholder="Example: A-01"
+                className={inputClass}
+                required
+              />
+            </label>
+
+            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setModal("")}
+                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={
+                  creating ||
+                  racks.length === 0 ||
+                  !binForm.rackId
+                }
+                className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                {creating ? "Creating..." : "Create bin"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </main>
   );
 }

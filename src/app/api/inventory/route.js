@@ -22,6 +22,7 @@ function normalizeAttributes(value) {
   }
 
   const attributes = {};
+  const existingNames = new Set();
 
   for (const [key, rawValue] of Object.entries(value)) {
     const name = String(key).trim();
@@ -37,6 +38,14 @@ function normalizeAttributes(value) {
       return null;
     }
 
+    const normalizedName = name.toLowerCase();
+
+    if (existingNames.has(normalizedName)) {
+      return null;
+    }
+
+    existingNames.add(normalizedName);
+
     if (attributeValue) {
       attributes[name] = attributeValue;
     }
@@ -44,7 +53,6 @@ function normalizeAttributes(value) {
 
   return attributes;
 }
-
 function validateImageUrl(value) {
   if (!value) return null;
 
@@ -63,6 +71,59 @@ function validateImageUrl(value) {
 
 function isDuplicateError(error) {
   return error?.code === "ER_DUP_ENTRY" || error?.code === "23505";
+}
+
+function positiveInteger(value) {
+  const number = Number(value);
+
+  return Number.isSafeInteger(number) && number > 0
+    ? number
+    : null;
+}
+
+function normalizeOpeningStock(value) {
+  if (value == null) return null;
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid opening stock information.");
+  }
+
+  const quantityText = String(value.quantity ?? "").trim();
+
+  if (
+    !quantityText ||
+    !/^\d{1,11}(\.\d{1,3})?$/.test(quantityText)
+  ) {
+    throw new Error(
+      "Opening stock must be a valid positive quantity with up to 3 decimal places."
+    );
+  }
+
+  const quantity = Number(quantityText);
+
+  if (!Number.isFinite(quantity) || quantity < 0) {
+    throw new Error("Opening stock cannot be negative.");
+  }
+
+  // Zero opening stock does not require warehouse or bin allocation.
+  if (quantity === 0) return null;
+
+  const warehouseId = positiveInteger(value.warehouseId);
+  const rackId = positiveInteger(value.rackId);
+  const binId = positiveInteger(value.binId);
+
+  if (!warehouseId || !rackId || !binId) {
+    throw new Error(
+      "Select a warehouse, rack, and bin for opening stock."
+    );
+  }
+
+  return {
+    warehouseId,
+    rackId,
+    binId,
+    quantity: quantityText,
+  };
 }
 
 export async function GET(request) {
@@ -97,8 +158,6 @@ export async function GET(request) {
       1
     );
 
-    // Numeric pagination remains compatible with existing pages.
-    // Use limit=all to retrieve the complete matching product list.
     const limit = isUnlimited
       ? null
       : Math.min(
@@ -208,7 +267,6 @@ export async function GET(request) {
       ${whereClause}
     `;
 
-    // Count first so limit=all can use the actual matching record count.
     const countResult = await pool.query(countSql, filterValues);
 
     const total = Number(countResult.rows[0]?.total || 0);
@@ -318,6 +376,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   let client;
+  let transactionStarted = false;
 
   try {
     const access = await requirePermission("inventory", "create");
@@ -417,10 +476,91 @@ export async function POST(request) {
       );
     }
 
+    let initialStock;
+
+    try {
+      initialStock = normalizeOpeningStock(body.initialStock);
+    } catch (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: error.message,
+        },
+        { status: 400 }
+      );
+    }
+
+    // Check warehouse access before beginning product creation.
+    if (initialStock) {
+      const accessibleWarehouseIds =
+        await getAccessibleWarehouseIds(access.user);
+
+      if (
+        Array.isArray(accessibleWarehouseIds) &&
+        !accessibleWarehouseIds.includes(initialStock.warehouseId) &&
+        !accessibleWarehouseIds
+          .map(Number)
+          .includes(initialStock.warehouseId)
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "You do not have access to the selected warehouse.",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     client = await pool.connect();
 
     await client.query("BEGIN");
+    transactionStarted = true;
 
+    // Validate that the warehouse, rack and bin belong together.
+    if (initialStock) {
+      const locationResult = await client.query(
+        `
+          SELECT
+            w.id AS warehouse_id,
+            r.id AS rack_id,
+            b.id AS bin_id
+          FROM warehouses w
+          INNER JOIN warehouse_racks r
+            ON r.warehouse_id = w.id
+          INNER JOIN warehouse_bins b
+            ON b.rack_id = r.id
+          WHERE
+            w.id = ?
+            AND r.id = ?
+            AND b.id = ?
+            AND r.is_active = 1
+            AND b.is_active = 1
+          LIMIT 1
+        `,
+        [
+          initialStock.warehouseId,
+          initialStock.rackId,
+          initialStock.binId,
+        ]
+      );
+
+      if (!locationResult.rows[0]) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "The selected bin does not belong to the selected rack and warehouse, or the location is inactive.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Create product.
     const insertResult = await client.query(
       `
         INSERT INTO inventory_products (
@@ -472,6 +612,46 @@ export async function POST(request) {
       );
     }
 
+    // Save opening stock in warehouse stock.
+    if (initialStock) {
+      await client.query(
+        `
+          INSERT INTO inventory_stock (
+            product_id,
+            warehouse_id,
+            quantity_on_hand,
+            quantity_reserved
+          )
+          VALUES (?, ?, ?, 0)
+        `,
+        [
+          product.id,
+          initialStock.warehouseId,
+          initialStock.quantity,
+        ]
+      );
+
+      // Save the same quantity as its bin allocation.
+      // This is a location breakdown, not additional stock.
+      await client.query(
+        `
+          INSERT INTO inventory_bin_stock (
+            product_id,
+            warehouse_id,
+            bin_id,
+            quantity
+          )
+          VALUES (?, ?, ?, ?)
+        `,
+        [
+          product.id,
+          initialStock.warehouseId,
+          initialStock.binId,
+          initialStock.quantity,
+        ]
+      );
+    }
+
     await client.query(
       `
         INSERT INTO inventory_product_history (
@@ -489,7 +669,9 @@ export async function POST(request) {
         product.sku,
         JSON.stringify(product),
         access.user.id,
-        "Product created manually.",
+        initialStock
+          ? `Product created with opening stock of ${initialStock.quantity}.`
+          : "Product created manually.",
       ]
     );
 
@@ -510,22 +692,41 @@ export async function POST(request) {
         JSON.stringify({
           sku: product.sku,
           name: product.name,
+          openingStock: initialStock
+            ? {
+                warehouseId: initialStock.warehouseId,
+                rackId: initialStock.rackId,
+                binId: initialStock.binId,
+                quantity: initialStock.quantity,
+              }
+            : null,
         }),
       ]
     );
 
     await client.query("COMMIT");
+    transactionStarted = false;
 
     return NextResponse.json(
       {
         success: true,
-        message: "Product created successfully.",
+        message: initialStock
+          ? "Product and opening stock created successfully."
+          : "Product created successfully.",
         product,
+        openingStock: initialStock
+          ? {
+              warehouseId: initialStock.warehouseId,
+              rackId: initialStock.rackId,
+              binId: initialStock.binId,
+              quantity: initialStock.quantity,
+            }
+          : null,
       },
       { status: 201 }
     );
   } catch (error) {
-    if (client) {
+    if (client && transactionStarted) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
@@ -533,7 +734,8 @@ export async function POST(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "This SKU already exists. Each product must have a unique SKU.",
+          message:
+            "This SKU already exists. Each product must have a unique SKU.",
         },
         { status: 409 }
       );

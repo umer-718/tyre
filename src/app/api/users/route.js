@@ -1,12 +1,29 @@
+
 import { NextResponse } from "next/server";
 import pool from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
+
+function errorResponse(message, status = 400) {
+  return NextResponse.json(
+    { success: false, message },
+    { status }
+  );
+}
+
+/*
+|--------------------------------------------------------------------------
+| GET - View all users
+|--------------------------------------------------------------------------
+*/
 
 export async function GET() {
   try {
-    const access = await requirePermission("users", "view");
+    const user = await getCurrentUser();
 
-    if (access.response) return access.response;
+    if (!user) {
+      return errorResponse("Authentication required.", 401);
+    }
 
     const result = await pool.query(
       `SELECT
@@ -21,51 +38,72 @@ export async function GET() {
          u.last_login_at,
          r.name AS role,
          requested_role.name AS requested_role
+
        FROM users u
-       JOIN roles r ON r.id = u.role_id
-       LEFT JOIN roles requested_role ON requested_role.id = u.requested_role_id
+
+       INNER JOIN roles r
+         ON r.id = u.role_id
+
+       LEFT JOIN roles requested_role
+         ON requested_role.id = u.requested_role_id
+
        ORDER BY
-         CASE WHEN u.status = 'PENDING' THEN 0 ELSE 1 END,
+         CASE
+           WHEN u.status = 'PENDING' THEN 0
+           ELSE 1
+         END,
          u.created_at DESC`
     );
 
     return NextResponse.json({
       success: true,
-      users: result.rows,
+      users: result.rows || [],
     });
   } catch (error) {
-    console.error("Get users error:", error.message);
+    console.error("Get users error:", error);
 
-    return NextResponse.json(
-      { success: false, message: "Unable to retrieve users." },
-      { status: 500 }
+    return errorResponse(
+      "Unable to retrieve users.",
+      500
     );
   }
 }
 
-export async function POST(request) {
-  const access = await requirePermission("users", "approve");
+/*
+|--------------------------------------------------------------------------
+| POST - Approve or reject registration
+|--------------------------------------------------------------------------
+*/
 
-  if (access.response) return access.response;
+export async function POST(request) {
+  const access = await requirePermission(
+    "users",
+    "approve"
+  );
+
+  if (access.response) {
+    return access.response;
+  }
 
   let client;
 
   try {
     const body = await request.json();
+
     const userId = Number(body.userId);
-    const decision = String(body.decision || "").toUpperCase();
+    const decision = String(
+      body.decision || ""
+    ).trim().toUpperCase();
 
     if (!Number.isSafeInteger(userId) || userId <= 0) {
-      return NextResponse.json(
-        { success: false, message: "A valid user ID is required." },
-        { status: 400 }
+      return errorResponse(
+        "A valid user ID is required."
       );
     }
 
     if (!["APPROVE", "REJECT"].includes(decision)) {
-      return NextResponse.json(
-        { success: false, message: "Decision must be APPROVE or REJECT." },
-        { status: 400 }
+      return errorResponse(
+        "Decision must be APPROVE or REJECT."
       );
     }
 
@@ -80,7 +118,7 @@ export async function POST(request) {
          role_id,
          requested_role_id
        FROM users
-       WHERE id = $1
+       WHERE id = ?
          AND status = 'PENDING'
        FOR UPDATE`,
       [userId]
@@ -89,9 +127,9 @@ export async function POST(request) {
     if (!pendingResult.rowCount) {
       await client.query("ROLLBACK");
 
-      return NextResponse.json(
-        { success: false, message: "Pending registration not found." },
-        { status: 404 }
+      return errorResponse(
+        "Pending registration not found.",
+        404
       );
     }
 
@@ -101,42 +139,44 @@ export async function POST(request) {
       if (!pendingUser.requested_role_id) {
         await client.query("ROLLBACK");
 
-        return NextResponse.json(
-          { success: false, message: "The requested role is missing." },
-          { status: 400 }
+        return errorResponse(
+          "The requested role is missing."
         );
       }
 
       const roleResult = await client.query(
-        "SELECT id, name FROM roles WHERE id = $1",
+        `SELECT id, name
+         FROM roles
+         WHERE id = ?`,
         [pendingUser.requested_role_id]
       );
 
       if (!roleResult.rowCount) {
         await client.query("ROLLBACK");
 
-        return NextResponse.json(
-          { success: false, message: "The requested role no longer exists." },
-          { status: 400 }
+        return errorResponse(
+          "The requested role no longer exists."
         );
       }
 
       await client.query(
         `UPDATE users
-         SET role_id = requested_role_id,
-             status = 'ACTIVE',
-             approved_by = $2,
-             approved_at = NOW(),
-             updated_at = NOW()
-         WHERE id = $1`,
-        [userId, access.user.id]
+         SET
+           role_id = requested_role_id,
+           status = 'ACTIVE',
+           approved_by = ?,
+           approved_at = NOW(),
+           updated_at = NOW()
+         WHERE id = ?`,
+        [access.user.id, userId]
       );
     } else {
       await client.query(
         `UPDATE users
-         SET status = 'REJECTED',
-             updated_at = NOW()
-         WHERE id = $1`,
+         SET
+           status = 'REJECTED',
+           updated_at = NOW()
+         WHERE id = ?`,
         [userId]
       );
     }
@@ -149,14 +189,17 @@ export async function POST(request) {
          entity_id,
          details
        )
-       VALUES ($1, $2, 'users', $3, $4)`,
+       VALUES (?, ?, 'users', ?, ?)`,
       [
         access.user.id,
-        decision === "APPROVE" ? "USER_REGISTRATION_APPROVED" : "USER_REGISTRATION_REJECTED",
+        decision === "APPROVE"
+          ? "USER_REGISTRATION_APPROVED"
+          : "USER_REGISTRATION_REJECTED",
         String(userId),
         JSON.stringify({
           target_user: pendingUser.email,
-          requested_role_id: pendingUser.requested_role_id,
+          requested_role_id:
+            pendingUser.requested_role_id,
           decision,
         }),
       ]
@@ -176,11 +219,11 @@ export async function POST(request) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
-    console.error("User decision error:", error.message);
+    console.error("User decision error:", error);
 
-    return NextResponse.json(
-      { success: false, message: "Unable to process this registration." },
-      { status: 500 }
+    return errorResponse(
+      "Unable to process this registration.",
+      500
     );
   } finally {
     client?.release();

@@ -1,6 +1,7 @@
 
 import { NextResponse } from "next/server";
 import pool from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 
 const FULL_ACCESS_ROLES = ["ADMIN", "MANAGER"];
@@ -9,7 +10,14 @@ function normalizeRole(value) {
   return String(value ?? "").trim().toUpperCase();
 }
 
-async function requireAdmin(action = "view") {
+function errorResponse(message, status = 400) {
+  return NextResponse.json(
+    { success: false, message },
+    { status }
+  );
+}
+
+async function requireRoleManagement(action = "manage") {
   const access = await requirePermission("settings", action);
 
   if (access.response) {
@@ -22,11 +30,11 @@ async function requireAdmin(action = "view") {
     };
   }
 
-  const currentRole = normalizeRole(
+  const role = normalizeRole(
     access.user?.role ?? access.user?.role_name
   );
 
-  if (!FULL_ACCESS_ROLES.includes(currentRole)) {
+  if (!FULL_ACCESS_ROLES.includes(role)) {
     return {
       error: "Administrator or Manager access required.",
       status: 403,
@@ -47,15 +55,22 @@ function isProtectedRole(name) {
   return FULL_ACCESS_ROLES.includes(normalizeRole(name));
 }
 
+function placeholders(values) {
+  return values.map(() => "?").join(", ");
+}
+
+/*
+|--------------------------------------------------------------------------
+| GET - All authenticated roles can view roles and permissions
+|--------------------------------------------------------------------------
+*/
+
 export async function GET() {
   try {
-    const access = await requireAdmin("view");
+    const user = await getCurrentUser();
 
-    if (access.error) {
-      return NextResponse.json(
-        { success: false, message: access.error },
-        { status: access.status }
-      );
+    if (!user) {
+      return errorResponse("Authentication required.", 401);
     }
 
     const [
@@ -65,7 +80,12 @@ export async function GET() {
       assignmentsResult,
     ] = await Promise.all([
       pool.query(
-        `SELECT id, name, description, is_system, created_at
+        `SELECT
+           id,
+           name,
+           description,
+           is_system,
+           created_at
          FROM roles
          ORDER BY
            CASE
@@ -78,7 +98,11 @@ export async function GET() {
       ),
 
       pool.query(
-        `SELECT id, module_key, name, description
+        `SELECT
+           id,
+           module_key,
+           name,
+           description
          FROM modules
          ORDER BY id`
       ),
@@ -92,7 +116,8 @@ export async function GET() {
            m.module_key,
            m.name AS module_name
          FROM permissions p
-         JOIN modules m ON m.id = p.module_id
+         INNER JOIN modules m
+           ON m.id = p.module_id
          ORDER BY m.id, p.id`
       ),
 
@@ -105,21 +130,23 @@ export async function GET() {
 
     const rolePermissions = {};
 
-    for (const assignment of assignmentsResult.rows) {
+    for (const assignment of assignmentsResult.rows || []) {
       const roleId = String(assignment.role_id);
 
       if (!rolePermissions[roleId]) {
         rolePermissions[roleId] = [];
       }
 
-      rolePermissions[roleId].push(assignment.permission_id);
+      rolePermissions[roleId].push(
+        Number(assignment.permission_id)
+      );
     }
 
-    const allPermissionIds = permissionsResult.rows.map(
-      (permission) => permission.id
-    );
+    const allPermissionIds = (
+      permissionsResult.rows || []
+    ).map((permission) => Number(permission.id));
 
-    const roles = rolesResult.rows.map((role) => ({
+    const roles = (rolesResult.rows || []).map((role) => ({
       ...role,
       permissions: isProtectedRole(role.name)
         ? allPermissionIds
@@ -129,54 +156,52 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       roles,
-      modules: modulesResult.rows,
-      permissions: permissionsResult.rows,
+      modules: modulesResult.rows || [],
+      permissions: permissionsResult.rows || [],
     });
   } catch (error) {
-    console.error("Get roles error:", error.message);
+    console.error("Get roles error:", error);
 
-    return NextResponse.json(
-      { success: false, message: "Unable to retrieve roles." },
-      { status: 500 }
+    return errorResponse(
+      "Unable to retrieve roles.",
+      500
     );
   }
 }
 
+/*
+|--------------------------------------------------------------------------
+| POST - Create role
+|--------------------------------------------------------------------------
+*/
+
 export async function POST(request) {
-  const access = await requireAdmin("manage");
+  const access = await requireRoleManagement("manage");
 
   if (access.error) {
-    return NextResponse.json(
-      { success: false, message: access.error },
-      { status: access.status }
-    );
+    return errorResponse(access.error, access.status);
   }
 
   let client;
 
   try {
     const body = await request.json();
+
     const name = normalizeRole(body.name);
-    const description = String(body.description || "").trim();
+    const description = String(
+      body.description || ""
+    ).trim();
 
     if (!validRoleName(name)) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Role name must be 2-50 characters, start with a letter, and contain only letters, numbers, or underscores.",
-        },
-        { status: 400 }
+      return errorResponse(
+        "Role name must be 2-50 characters, start with a letter, and contain only letters, numbers, or underscores."
       );
     }
 
     if (isProtectedRole(name)) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "This protected system role already exists.",
-        },
-        { status: 409 }
+      return errorResponse(
+        "This protected system role already exists.",
+        409
       );
     }
 
@@ -184,24 +209,38 @@ export async function POST(request) {
     await client.query("BEGIN");
 
     const insertResult = await client.query(
-      `INSERT INTO roles (name, description, is_system)
-       VALUES ($1, $2, FALSE)`,
+      `INSERT INTO roles (
+         name,
+         description,
+         is_system
+       )
+       VALUES (?, ?, 0)`,
       [name, description || null]
     );
 
     const roleResult = await client.query(
-      `SELECT id, name, description, is_system, created_at
+      `SELECT
+         id,
+         name,
+         description,
+         is_system,
+         created_at
        FROM roles
-       WHERE id = $1`,
+       WHERE id = ?`,
       [insertResult.insertId]
     );
 
     const role = roleResult.rows[0];
 
     await client.query(
-      `INSERT INTO audit_logs
-         (user_id, action, entity_type, entity_id, details)
-       VALUES ($1, 'ROLE_CREATED', 'roles', $2, $3)`,
+      `INSERT INTO audit_logs (
+         user_id,
+         action,
+         entity_type,
+         entity_id,
+         details
+       )
+       VALUES (?, 'ROLE_CREATED', 'roles', ?, ?)`,
       [
         access.user.id,
         String(role.id),
@@ -224,57 +263,66 @@ export async function POST(request) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
-    if (error.code === "23505" || error.code === "ER_DUP_ENTRY") {
-      return NextResponse.json(
-        { success: false, message: "A role with this name already exists." },
-        { status: 409 }
+    if (
+      error.code === "ER_DUP_ENTRY" ||
+      error.code === "23505"
+    ) {
+      return errorResponse(
+        "A role with this name already exists.",
+        409
       );
     }
 
-    console.error("Create role error:", error.message);
+    console.error("Create role error:", error);
 
-    return NextResponse.json(
-      { success: false, message: "Unable to create role." },
-      { status: 500 }
+    return errorResponse(
+      "Unable to create role.",
+      500
     );
   } finally {
     client?.release();
   }
 }
 
+/*
+|--------------------------------------------------------------------------
+| PATCH - Update role and permissions
+|--------------------------------------------------------------------------
+*/
+
 export async function PATCH(request) {
-  const access = await requireAdmin("manage");
+  const access = await requireRoleManagement("manage");
 
   if (access.error) {
-    return NextResponse.json(
-      { success: false, message: access.error },
-      { status: access.status }
-    );
+    return errorResponse(access.error, access.status);
   }
 
   let client;
 
   try {
     const body = await request.json();
+
     const roleId = Number(body.roleId);
 
     if (!Number.isSafeInteger(roleId) || roleId <= 0) {
-      return NextResponse.json(
-        { success: false, message: "A valid role ID is required." },
-        { status: 400 }
+      return errorResponse(
+        "A valid role ID is required."
       );
     }
 
     if (
       body.permissions !== undefined &&
-      (!Array.isArray(body.permissions) ||
+      (
+        !Array.isArray(body.permissions) ||
         body.permissions.some(
-          (id) => !Number.isSafeInteger(Number(id)) || Number(id) <= 0
-        ))
+          (id) =>
+            !Number.isSafeInteger(Number(id)) ||
+            Number(id) <= 0
+        )
+      )
     ) {
-      return NextResponse.json(
-        { success: false, message: "Invalid permissions list." },
-        { status: 400 }
+      return errorResponse(
+        "Invalid permissions list."
       );
     }
 
@@ -293,20 +341,24 @@ export async function PATCH(request) {
         ? undefined
         : String(body.description).trim();
 
-    if (name !== undefined && !validRoleName(name)) {
-      return NextResponse.json(
-        { success: false, message: "Invalid role name." },
-        { status: 400 }
-      );
+    if (
+      name !== undefined &&
+      !validRoleName(name)
+    ) {
+      return errorResponse("Invalid role name.");
     }
 
     client = await pool.connect();
     await client.query("BEGIN");
 
     const roleResult = await client.query(
-      `SELECT id, name, description, is_system
+      `SELECT
+         id,
+         name,
+         description,
+         is_system
        FROM roles
-       WHERE id = $1
+       WHERE id = ?
        FOR UPDATE`,
       [roleId]
     );
@@ -314,129 +366,169 @@ export async function PATCH(request) {
     if (!roleResult.rowCount) {
       await client.query("ROLLBACK");
 
-      return NextResponse.json(
-        { success: false, message: "Role not found." },
-        { status: 404 }
-      );
+      return errorResponse("Role not found.", 404);
     }
 
     const role = roleResult.rows[0];
+    const currentRoleName = normalizeRole(role.name);
     const protectedRole = isProtectedRole(role.name);
 
-    if (protectedRole && name !== undefined && name !== normalizeRole(role.name)) {
-      await client.query("ROLLBACK");
-
-      return NextResponse.json(
-        { success: false, message: "Protected system role names cannot be changed." },
-        { status: 403 }
-      );
-    }
-
-    if (protectedRole && permissionIds !== undefined) {
-      await client.query("ROLLBACK");
-
-      return NextResponse.json(
-        {
-          success: false,
-          message: `${normalizeRole(role.name)} permissions are protected.`,
-        },
-        { status: 403 }
-      );
-    }
-
-    // EMPLOYEE is intentionally treated as a normal, editable role.
-    // Other system roles remain protected from renaming.
     if (
-      role.is_system &&
-      normalizeRole(role.name) !== "EMPLOYEE" &&
+      protectedRole &&
       name !== undefined &&
-      name !== normalizeRole(role.name)
+      name !== currentRoleName
     ) {
       await client.query("ROLLBACK");
 
-      return NextResponse.json(
-        { success: false, message: "System role names cannot be changed." },
-        { status: 403 }
+      return errorResponse(
+        "Protected system role names cannot be changed.",
+        403
       );
     }
 
-    if (name !== undefined || description !== undefined) {
+    if (
+      protectedRole &&
+      permissionIds !== undefined
+    ) {
+      await client.query("ROLLBACK");
+
+      return errorResponse(
+        `${currentRoleName} permissions are protected.`,
+        403
+      );
+    }
+
+    if (
+      role.is_system &&
+      currentRoleName !== "EMPLOYEE" &&
+      name !== undefined &&
+      name !== currentRoleName
+    ) {
+      await client.query("ROLLBACK");
+
+      return errorResponse(
+        "System role names cannot be changed.",
+        403
+      );
+    }
+
+    if (
+      name !== undefined ||
+      description !== undefined ||
+      currentRoleName === "EMPLOYEE"
+    ) {
+      const updatedSystem =
+        currentRoleName === "EMPLOYEE"
+          ? 0
+          : Number(Boolean(role.is_system));
+
       await client.query(
         `UPDATE roles
-         SET name = COALESCE($2, name),
-             description = COALESCE($3, description),
-             is_system = CASE
-               WHEN UPPER(name) = 'EMPLOYEE' THEN FALSE
-               ELSE is_system
-             END
-         WHERE id = $1`,
-        [roleId, name ?? null, description ?? null]
+         SET
+           name = ?,
+           description = ?,
+           is_system = ?
+         WHERE id = ?`,
+        [
+          name !== undefined ? name : role.name,
+          description !== undefined
+            ? description || null
+            : role.description,
+          updatedSystem,
+          roleId,
+        ]
       );
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Update role permissions
+    |--------------------------------------------------------------------------
+    */
+
     if (permissionIds !== undefined) {
-      const permissionPlaceholders = permissionIds.map(() => "?").join(", ");
+      let validPermissions = {
+        rows: [],
+        rowCount: 0,
+      };
 
-      const validPermissions = permissionIds.length
-        ? await client.query(
-            `SELECT id
-             FROM permissions
-             WHERE id IN (${permissionPlaceholders})`,
-            permissionIds
-          )
-        : { rows: [], rowCount: 0 };
+      if (permissionIds.length > 0) {
+        validPermissions = await client.query(
+          `SELECT id
+           FROM permissions
+           WHERE id IN (${placeholders(permissionIds)})`,
+          permissionIds
+        );
+      }
 
-      if (validPermissions.rowCount !== permissionIds.length) {
+      if (
+        Number(validPermissions.rowCount) !==
+        permissionIds.length
+      ) {
         await client.query("ROLLBACK");
 
-        return NextResponse.json(
-          { success: false, message: "One or more permissions do not exist." },
-          { status: 400 }
+        return errorResponse(
+          "One or more permissions do not exist."
         );
       }
 
       await client.query(
-        "DELETE FROM role_permissions WHERE role_id = $1",
+        `DELETE FROM role_permissions
+         WHERE role_id = ?`,
         [roleId]
       );
 
       if (permissionIds.length > 0) {
-        const permissionInsertPlaceholders = permissionIds
+        const insertPlaceholders = permissionIds
           .map(() => "(?, ?)")
           .join(", ");
 
-        const permissionValues = permissionIds.flatMap(
+        const insertValues = permissionIds.flatMap(
           (permissionId) => [roleId, permissionId]
         );
 
         await client.query(
-          `INSERT INTO role_permissions (role_id, permission_id)
-           VALUES ${permissionInsertPlaceholders}`,
-          permissionValues
+          `INSERT INTO role_permissions (
+             role_id,
+             permission_id
+           )
+           VALUES ${insertPlaceholders}`,
+          insertValues
         );
       }
     }
 
     await client.query(
-      `INSERT INTO audit_logs
-         (user_id, action, entity_type, entity_id, details)
-       VALUES ($1, 'ROLE_UPDATED', 'roles', $2, $3)`,
+      `INSERT INTO audit_logs (
+         user_id,
+         action,
+         entity_type,
+         entity_id,
+         details
+       )
+       VALUES (?, 'ROLE_UPDATED', 'roles', ?, ?)`,
       [
         access.user.id,
         String(roleId),
         JSON.stringify({
-          role: role.name,
+          previous_name: role.name,
           name: name ?? role.name,
-          permissions_updated: permissionIds !== undefined,
-          permission_count: permissionIds?.length,
+          permissions_updated:
+            permissionIds !== undefined,
+          permission_count:
+            permissionIds?.length,
         }),
       ]
     );
 
     const updated = await client.query(
-      `SELECT id, name, description, is_system
+      `SELECT
+         id,
+         name,
+         description,
+         is_system
        FROM roles
-       WHERE id = $1`,
+       WHERE id = ?`,
       [roleId]
     );
 
@@ -452,32 +544,38 @@ export async function PATCH(request) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
-    if (error.code === "23505" || error.code === "ER_DUP_ENTRY") {
-      return NextResponse.json(
-        { success: false, message: "A role with this name already exists." },
-        { status: 409 }
+    if (
+      error.code === "ER_DUP_ENTRY" ||
+      error.code === "23505"
+    ) {
+      return errorResponse(
+        "A role with this name already exists.",
+        409
       );
     }
 
-    console.error("Update role error:", error.message);
+    console.error("Update role error:", error);
 
-    return NextResponse.json(
-      { success: false, message: "Unable to update role." },
-      { status: 500 }
+    return errorResponse(
+      "Unable to update role.",
+      500
     );
   } finally {
     client?.release();
   }
 }
 
+/*
+|--------------------------------------------------------------------------
+| DELETE - Delete role
+|--------------------------------------------------------------------------
+*/
+
 export async function DELETE(request) {
-  const access = await requireAdmin("manage");
+  const access = await requireRoleManagement("manage");
 
   if (access.error) {
-    return NextResponse.json(
-      { success: false, message: access.error },
-      { status: access.status }
-    );
+    return errorResponse(access.error, access.status);
   }
 
   let client;
@@ -487,9 +585,8 @@ export async function DELETE(request) {
     const roleId = Number(body.roleId);
 
     if (!Number.isSafeInteger(roleId) || roleId <= 0) {
-      return NextResponse.json(
-        { success: false, message: "A valid role ID is required." },
-        { status: 400 }
+      return errorResponse(
+        "A valid role ID is required."
       );
     }
 
@@ -499,7 +596,7 @@ export async function DELETE(request) {
     const roleResult = await client.query(
       `SELECT id, name, is_system
        FROM roles
-       WHERE id = $1
+       WHERE id = ?
        FOR UPDATE`,
       [roleId]
     );
@@ -507,10 +604,7 @@ export async function DELETE(request) {
     if (!roleResult.rowCount) {
       await client.query("ROLLBACK");
 
-      return NextResponse.json(
-        { success: false, message: "Role not found." },
-        { status: 404 }
-      );
+      return errorResponse("Role not found.", 404);
     }
 
     const role = roleResult.rows[0];
@@ -519,52 +613,52 @@ export async function DELETE(request) {
     if (isProtectedRole(roleName)) {
       await client.query("ROLLBACK");
 
-      return NextResponse.json(
-        {
-          success: false,
-          message: `${roleName} is a protected system role and cannot be deleted.`,
-        },
-        { status: 403 }
+      return errorResponse(
+        `${roleName} is a protected system role and cannot be deleted.`,
+        403
       );
     }
 
-    // EMPLOYEE is no longer protected. It can be deleted like any
-    // other ordinary role, provided no accounts are assigned to it.
-    if (role.is_system && roleName !== "EMPLOYEE") {
+    if (
+      role.is_system &&
+      roleName !== "EMPLOYEE"
+    ) {
       await client.query("ROLLBACK");
 
-      return NextResponse.json(
-        { success: false, message: "System roles cannot be deleted." },
-        { status: 403 }
+      return errorResponse(
+        "System roles cannot be deleted.",
+        403
       );
     }
 
     const firstAdminResult = await client.query(
       `SELECT COUNT(*) AS total
        FROM users
-       WHERE is_first_admin = TRUE
-         AND (role_id = $1 OR requested_role_id = $1)`,
-      [roleId]
+       WHERE is_first_admin = 1
+         AND (
+           role_id = ?
+           OR requested_role_id = ?
+         )`,
+      [roleId, roleId]
     );
 
-    if (Number(firstAdminResult.rows[0]?.total || 0) > 0) {
+    if (
+      Number(firstAdminResult.rows[0]?.total || 0) > 0
+    ) {
       await client.query("ROLLBACK");
 
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "This role is linked to the first administrator and cannot be deleted.",
-        },
-        { status: 403 }
+      return errorResponse(
+        "This role is linked to the first administrator and cannot be deleted.",
+        403
       );
     }
 
     const assignedUsersResult = await client.query(
       `SELECT COUNT(*) AS total
        FROM users
-       WHERE role_id = $1 OR requested_role_id = $1`,
-      [roleId]
+       WHERE role_id = ?
+          OR requested_role_id = ?`,
+      [roleId, roleId]
     );
 
     const assignedUsers = Number(
@@ -587,14 +681,20 @@ export async function DELETE(request) {
     }
 
     await client.query(
-      "DELETE FROM role_permissions WHERE role_id = $1",
+      `DELETE FROM role_permissions
+       WHERE role_id = ?`,
       [roleId]
     );
 
     await client.query(
-      `INSERT INTO audit_logs
-         (user_id, action, entity_type, entity_id, details)
-       VALUES ($1, 'ROLE_DELETED', 'roles', $2, $3)`,
+      `INSERT INTO audit_logs (
+         user_id,
+         action,
+         entity_type,
+         entity_id,
+         details
+       )
+       VALUES (?, 'ROLE_DELETED', 'roles', ?, ?)`,
       [
         access.user.id,
         String(roleId),
@@ -603,7 +703,8 @@ export async function DELETE(request) {
     );
 
     await client.query(
-      "DELETE FROM roles WHERE id = $1",
+      `DELETE FROM roles
+       WHERE id = ?`,
       [roleId]
     );
 
@@ -618,11 +719,11 @@ export async function DELETE(request) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
-    console.error("Delete role error:", error.message);
+    console.error("Delete role error:", error);
 
-    return NextResponse.json(
-      { success: false, message: "Unable to delete role." },
-      { status: 500 }
+    return errorResponse(
+      "Unable to delete role.",
+      500
     );
   } finally {
     client?.release();

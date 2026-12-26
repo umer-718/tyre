@@ -1,7 +1,17 @@
+
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+/* ========================================================
+   HELPERS
+======================================================== */
 
 function getLocations(product) {
   try {
@@ -24,6 +34,8 @@ function formatUSD(value) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(Number(value || 0));
 }
 
@@ -31,56 +43,59 @@ function formatNumber(value) {
   return Number(value || 0).toLocaleString("en-US");
 }
 
-function StatCard({ title, value, description, accent }) {
+function isProductActive(value) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-slate-500">{title}</p>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
-            {value}
-          </p>
-          <p className="mt-1 text-xs text-slate-400">{description}</p>
-        </div>
-
-        <div className={`h-10 w-1.5 shrink-0 rounded-full ${accent}`} />
-      </div>
-    </div>
+    value === true ||
+    value === 1 ||
+    value === "1" ||
+    String(value).toLowerCase() === "true"
   );
 }
+
+function getErrorMessage(error, fallback) {
+  return error instanceof Error && error.message
+    ? error.message
+    : fallback;
+}
+
+/* ========================================================
+   LOCATION DISPLAY
+======================================================== */
 
 function LocationBadges({ product }) {
   const locations = getLocations(product);
 
   if (!locations.length) {
     return (
-      <span className="inline-flex rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-400">
+      <span className="inline-flex rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-medium text-slate-500">
         Not allocated
       </span>
     );
   }
 
   return (
-    <div className="min-w-[190px] space-y-2">
+    <div className="min-w-[150px] max-w-[220px] space-y-1.5">
       {locations.map((loc, index) => (
         <div
           key={`${product.id}-${index}`}
-          className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+          className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2"
         >
-          <p className="text-xs font-semibold text-slate-800">
+          <p className="truncate text-[11px] font-semibold text-slate-800">
             {loc.warehouse || "Warehouse"}
           </p>
 
-          <p className="mt-1 text-[11px] text-slate-500">
-            Rack: {loc.rack || "-"} / Bin: {loc.bin || "-"}
+          <p className="mt-1 text-[10px] text-slate-500">
+            Rack: {loc.rack || "-"}
+            <span className="mx-1 text-slate-300">/</span>
+            Bin: {loc.bin || "-"}
           </p>
 
-          <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="mt-1.5 flex items-center justify-between gap-2">
             <span className="text-[10px] text-slate-400">
-              Allocated quantity
+              Quantity
             </span>
 
-            <span className="rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700">
+            <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">
               {formatNumber(loc.quantity)}
             </span>
           </div>
@@ -90,10 +105,14 @@ function LocationBadges({ product }) {
   );
 }
 
+/* ========================================================
+   STATUS BADGE
+======================================================== */
+
 function StatusBadge({ active }) {
   return (
     <span
-      className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold ${
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-semibold ${
         active
           ? "bg-emerald-50 text-emerald-700"
           : "bg-slate-100 text-slate-500"
@@ -104,34 +123,47 @@ function StatusBadge({ active }) {
           active ? "bg-emerald-500" : "bg-slate-400"
         }`}
       />
+
       {active ? "Active" : "Archived"}
     </span>
   );
 }
 
+/* ========================================================
+   PRODUCT IMAGE
+======================================================== */
+
 function ProductImage({ product }) {
-  return product.image_url ? (
-    <img
-      src={product.image_url}
-      alt={product.name || "Product"}
-      loading="lazy"
-      className="h-12 w-12 rounded-xl border border-slate-200 bg-white object-cover"
-    />
-  ) : (
-    <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-slate-200 bg-slate-100 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+  if (product.image_url) {
+    return (
+      <img
+        src={product.image_url}
+        alt={product.name || "Product"}
+        loading="lazy"
+        className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 bg-white object-cover"
+      />
+    );
+  }
+
+  return (
+    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-100 text-[9px] font-bold uppercase text-slate-400">
       No image
     </div>
   );
 }
 
+/* ========================================================
+   LOADING
+======================================================== */
+
 function LoadingRows() {
   return (
     <>
-      {Array.from({ length: 5 }).map((_, index) => (
+      {Array.from({ length: 6 }).map((_, index) => (
         <tr key={index}>
           {Array.from({ length: 10 }).map((__, cell) => (
-            <td key={cell} className="px-5 py-5">
-              <div className="h-4 animate-pulse rounded-md bg-slate-100" />
+            <td key={cell} className="px-4 py-4">
+              <div className="h-3 animate-pulse rounded bg-slate-100" />
             </td>
           ))}
         </tr>
@@ -139,6 +171,26 @@ function LoadingRows() {
     </>
   );
 }
+
+function LoadingWorkspace() {
+  return (
+    <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-5 py-10">
+      <div className="h-9 w-9 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
+
+      <p className="mt-4 text-sm font-semibold text-slate-800">
+        Preparing inventory
+      </p>
+
+      <p className="mt-1 text-xs text-slate-400">
+        Verifying access and loading your workspace.
+      </p>
+    </div>
+  );
+}
+
+/* ========================================================
+   ALERT
+======================================================== */
 
 function Alert({ type, message, onDismiss }) {
   const styles =
@@ -149,24 +201,63 @@ function Alert({ type, message, onDismiss }) {
   return (
     <div
       role={type === "error" ? "alert" : "status"}
-      className={`mb-5 flex items-start justify-between gap-4 rounded-xl border px-4 py-3 text-sm ${styles}`}
+      className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${styles}`}
     >
-      <p className="leading-6">{message}</p>
+      <p className="leading-5">{message}</p>
 
       <button
         type="button"
         onClick={onDismiss}
-        className="shrink-0 rounded-md px-2 py-1 font-semibold opacity-70 transition hover:bg-white/60 hover:opacity-100"
+        className="shrink-0 rounded-md px-2 py-1 font-semibold hover:bg-white/70"
         aria-label="Dismiss notification"
       >
-        Close
+        Dismiss
       </button>
     </div>
   );
 }
 
+/* ========================================================
+   SUMMARY CARD
+======================================================== */
+
+function SummaryCard({ label, value, description, color = "blue" }) {
+  const colors = {
+    blue: "bg-blue-50 text-blue-700",
+    green: "bg-emerald-50 text-emerald-700",
+    slate: "bg-slate-100 text-slate-700",
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <p className="text-xs font-medium text-slate-500">
+        {label}
+      </p>
+
+      <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+        {value}
+      </p>
+
+      <p className="mt-1 text-[11px] text-slate-400">
+        {description}
+      </p>
+
+      <div
+        className={`mt-3 h-1 w-10 rounded-full ${
+          colors[color] || colors.blue
+        }`}
+      />
+    </div>
+  );
+}
+
+/* ========================================================
+   INVENTORY PAGE
+======================================================== */
+
 export default function InventoryPage() {
   const [products, setProducts] = useState([]);
+
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("ACTIVE");
   const [page, setPage] = useState(1);
@@ -180,17 +271,29 @@ export default function InventoryPage() {
 
   const [loading, setLoading] = useState(true);
   const [permissionLoading, setPermissionLoading] = useState(true);
+
   const [permissions, setPermissions] = useState([]);
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
   const [deletingId, setDeletingId] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  /* ======================================================
+     PERMISSIONS
+  ====================================================== */
 
   const hasPermission = useCallback(
     (module, action) =>
       permissions.some(
         (permission) =>
-          permission.module_key === module &&
-          permission.action === action
+          String(permission?.module_key ?? "")
+            .trim()
+            .toLowerCase() === module.trim().toLowerCase() &&
+          String(permission?.action ?? "")
+            .trim()
+            .toLowerCase() === action.trim().toLowerCase()
       ),
     [permissions]
   );
@@ -200,7 +303,6 @@ export default function InventoryPage() {
   const canEdit = hasPermission("inventory", "update");
   const canDelete = hasPermission("inventory", "delete");
 
-  // Load current user's permissions.
   useEffect(() => {
     let cancelled = false;
 
@@ -227,7 +329,12 @@ export default function InventoryPage() {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err.message || "Unable to verify permissions.");
+          setError(
+            getErrorMessage(
+              err,
+              "Unable to verify your permissions."
+            )
+          );
         }
       } finally {
         if (!cancelled) {
@@ -243,7 +350,10 @@ export default function InventoryPage() {
     };
   }, []);
 
-  // Load inventory products.
+  /* ======================================================
+     LOAD PRODUCTS
+  ====================================================== */
+
   const loadProducts = useCallback(async () => {
     if (!canView) {
       setProducts([]);
@@ -256,7 +366,7 @@ export default function InventoryPage() {
 
     try {
       const params = new URLSearchParams({
-        search,
+        search: search.trim(),
         status,
         page: String(page),
         limit: "20",
@@ -271,24 +381,30 @@ export default function InventoryPage() {
 
       if (!response.ok || !data.success) {
         throw new Error(
-          data.message || "Unable to load products."
+          data.message || "Unable to load inventory products."
         );
       }
 
-      setProducts(
-        Array.isArray(data.products) ? data.products : []
-      );
+      const loadedProducts = Array.isArray(data.products)
+        ? data.products
+        : [];
 
-      setPagination(
-        data.pagination || {
-          page: 1,
-          limit: 20,
-          total: 0,
-          totalPages: 0,
-        }
-      );
+      setProducts(loadedProducts);
+
+      const nextPagination = data.pagination || {};
+
+      setPagination({
+        page: Number(nextPagination.page || page),
+        limit: Number(nextPagination.limit || 20),
+        total: Number(nextPagination.total || 0),
+        totalPages: Number(nextPagination.totalPages || 0),
+      });
     } catch (err) {
-      setError(err.message || "Unable to load inventory.");
+      setProducts([]);
+
+      setError(
+        getErrorMessage(err, "Unable to load inventory.")
+      );
     } finally {
       setLoading(false);
     }
@@ -299,12 +415,20 @@ export default function InventoryPage() {
 
     const timer = setTimeout(() => {
       loadProducts();
-    }, 250);
+    }, 300);
 
     return () => clearTimeout(timer);
-  }, [permissionLoading, canView, loadProducts]);
+  }, [
+    permissionLoading,
+    canView,
+    loadProducts,
+    refreshKey,
+  ]);
 
-  // Archive product.
+  /* ======================================================
+     ARCHIVE PRODUCT
+  ====================================================== */
+
   async function deleteProduct(product) {
     if (!canDelete) {
       setError("You do not have permission to archive products.");
@@ -312,7 +436,9 @@ export default function InventoryPage() {
     }
 
     const confirmed = window.confirm(
-      `Archive "${product.name}"?\n\nSKU: ${product.sku}\n\nProduct history will be preserved.`
+      `Archive "${product.name}"?\n\nSKU: ${
+        product.sku || "Not assigned"
+      }\n\nProduct history and stock movement records will be preserved.`
     );
 
     if (!confirmed) return;
@@ -331,19 +457,48 @@ export default function InventoryPage() {
 
       if (!response.ok || !data.success) {
         throw new Error(
-          data.message || "Unable to archive product."
+          data.message || "Unable to archive this product."
         );
       }
 
-      setSuccess(`"${product.name}" was archived successfully.`);
+      setSuccess(
+        `"${product.name}" was archived successfully.`
+      );
 
-      await loadProducts();
+      // If the current page only contains one product,
+      // move to the previous page after archiving it.
+      if (products.length === 1 && page > 1) {
+        setPage((current) => Math.max(1, current - 1));
+      } else {
+        setRefreshKey((current) => current + 1);
+      }
     } catch (err) {
-      setError(err.message || "Unable to archive product.");
+      setError(
+        getErrorMessage(err, "Unable to archive product.")
+      );
     } finally {
       setDeletingId(null);
     }
   }
+
+  /* ======================================================
+     SEARCH AND FILTER HANDLERS
+  ====================================================== */
+
+  function clearFilters() {
+    setSearch("");
+    setStatus("ACTIVE");
+    setPage(1);
+  }
+
+  function refreshProducts() {
+    setSuccess("");
+    setRefreshKey((current) => current + 1);
+  }
+
+  /* ======================================================
+     DERIVED VALUES
+  ====================================================== */
 
   const startItem =
     pagination.total === 0
@@ -355,33 +510,34 @@ export default function InventoryPage() {
     pagination.total
   );
 
+  const activeProductsOnPage = useMemo(
+    () => products.filter((product) => isProductActive(product.is_active)).length,
+    [products]
+  );
+
+  const archivedProductsOnPage = products.length - activeProductsOnPage;
+
+  /* ======================================================
+     ACCESS STATES
+  ====================================================== */
+
   if (permissionLoading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f4f6fa] p-6">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white px-8 py-8 text-center shadow-sm">
-          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
-
-          <p className="mt-5 text-sm font-bold text-slate-800">
-            Verifying your access
-          </p>
-
-          <p className="mt-1 text-xs text-slate-400">
-            Preparing your inventory workspace.
-          </p>
-        </div>
-      </main>
+      <div className="w-full min-w-0 space-y-4 p-4 sm:p-6">
+        <LoadingWorkspace />
+      </div>
     );
   }
 
   if (!canView) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f4f6fa] p-6">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-2xl font-bold text-red-600">
+      <div className="w-full min-w-0 p-4 sm:p-6">
+        <div className="mx-auto max-w-lg rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-2xl font-bold text-red-600">
             !
           </div>
 
-          <h1 className="mt-5 text-2xl font-bold text-slate-900">
+          <h1 className="mt-4 text-xl font-bold text-slate-900">
             Access Denied
           </h1>
 
@@ -392,378 +548,450 @@ export default function InventoryPage() {
 
           <Link
             href="/dashboard"
-            className="mt-6 inline-flex items-center justify-center rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700"
+            className="mt-5 inline-flex items-center justify-center rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
           >
             Back to Dashboard
           </Link>
         </div>
-      </main>
+      </div>
     );
   }
 
+  /* ======================================================
+     MAIN WORKSPACE
+  ====================================================== */
+
   return (
-    <main className="min-h-screen bg-[#f4f6fa] p-4 text-slate-900 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-[1600px] space-y-6">
+    <div className="w-full min-w-0 space-y-5 p-4 text-slate-900 sm:p-6">
 
-        {/* PAGE HEADER */}
-        <section className="overflow-hidden rounded-2xl bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 shadow-sm">
-          <div className="px-5 py-7 sm:px-8 sm:py-9">
+      {/* PAGE HEADER */}
 
-            <div className="mb-7">
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center justify-center rounded-xl border border-blue-500 bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-950/30 transition hover:border-blue-400 hover:bg-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/30"
-              >
-                Back to Dashboard
-              </Link>
-            </div>
+      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-blue-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-700">
+              Inventory
+            </span>
 
-            <div className="flex flex-wrap items-end justify-between gap-6">
-              <div className="max-w-2xl">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-300">
-                  Tyre ERP Management
-                </p>
-
-                <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                  Inventory Management
-                </h1>
-
-                <p className="mt-2 text-sm leading-6 text-slate-300 sm:text-base">
-                  Manage your product catalogue, pricing, stock levels
-                  and warehouse allocations from one centralized workspace.
-                </p>
-              </div>
-
-              {canCreate && (
-                <Link
-                  href="/dashboard/inventory/add"
-                  className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-950/30 transition hover:bg-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/30"
-                >
-                  Add New Product
-                </Link>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* NOTIFICATIONS */}
-        {error && (
-          <Alert
-            type="error"
-            message={error}
-            onDismiss={() => setError("")}
-          />
-        )}
-
-        {success && (
-          <Alert
-            type="success"
-            message={success}
-            onDismiss={() => setSuccess("")}
-          />
-        )}
-
-        {/* OVERVIEW CARDS */}
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <StatCard
-            title="Total Products"
-            value={formatNumber(pagination.total)}
-            description="Products matching your current filters"
-            accent="bg-blue-600"
-          />
-
-          <StatCard
-            title="Current Page"
-            value={`${page} / ${Math.max(pagination.totalPages, 1)}`}
-            description="Your current catalogue page"
-            accent="bg-violet-600"
-          />
-
-          <StatCard
-            title="Products Displayed"
-            value={formatNumber(products.length)}
-            description="Products loaded on this page"
-            accent="bg-emerald-600"
-          />
-        </section>
-
-        {/* PRODUCT CATALOGUE */}
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
-          {/* SECTION HEADER */}
-          <div className="flex flex-col justify-between gap-4 border-b border-slate-100 p-5 sm:p-6 lg:flex-row lg:items-center">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-600">
-                Inventory Records
-              </p>
-
-              <h2 className="mt-1 text-xl font-bold tracking-tight text-slate-900">
-                Product Catalogue
-              </h2>
-
-              <p className="mt-1 text-sm text-slate-500">
-                Search, filter and manage your inventory products.
-              </p>
-            </div>
-
-            <span className="inline-flex w-fit rounded-xl bg-blue-50 px-4 py-2.5 text-sm font-bold text-blue-700">
-              {formatNumber(pagination.total)} Products
+            <span className="text-xs text-slate-400">
+              Product Management
             </span>
           </div>
 
-          {/* SEARCH AND FILTERS */}
-          <div className="grid grid-cols-1 gap-4 border-b border-slate-100 bg-slate-50/70 p-5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_220px_auto] lg:items-end">
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            Product Catalogue
+          </h1>
 
-            <div className="min-w-0">
-              <label
-                htmlFor="inventory-search"
-                className="mb-2 block text-xs font-semibold text-slate-600"
-              >
-                Search Products
-              </label>
+          <p className="mt-1 text-sm text-slate-500">
+            Manage products, pricing, stock availability and warehouse locations.
+          </p>
+        </div>
 
-              <div className="relative">
-                <input
-                  id="inventory-search"
-                  type="search"
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPage(1);
-                  }}
-                  placeholder="Search by product, SKU, brand..."
-                  aria-label="Search inventory products"
-                  className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 pr-16 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-                />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={refreshProducts}
+            disabled={loading}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span className={loading ? "animate-spin" : ""}>
+              ↻
+            </span>
+            Refresh
+          </button>
 
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch("");
-                      setPage(1);
-                    }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-                    aria-label="Clear search"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            </div>
+          {canCreate && (
+            <Link
+              href="/dashboard/inventory/add"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/20"
+            >
+              <span className="text-base leading-none">+</span>
+              Add New Product
+            </Link>
+          )}
+        </div>
+      </section>
 
-            <div className="min-w-0">
-              <label
-                htmlFor="inventory-status"
-                className="mb-2 block text-xs font-semibold text-slate-600"
-              >
-                Product Status
-              </label>
+      {/* NOTIFICATIONS */}
 
-              <select
-                id="inventory-status"
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Filter products by status"
-                className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-              >
-                <option value="ACTIVE">Active Products</option>
-                <option value="INACTIVE">Archived Products</option>
-                <option value="ALL">All Products</option>
-              </select>
-            </div>
+      {error && (
+        <Alert
+          type="error"
+          message={error}
+          onDismiss={() => setError("")}
+        />
+      )}
 
-            <div className="flex min-w-0 items-end">
-              <button
-                type="button"
-                onClick={loadProducts}
-                disabled={loading}
-                className="inline-flex h-12 w-full items-center justify-center whitespace-nowrap rounded-xl bg-blue-600 px-6 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50 lg:w-auto"
-              >
-                {loading ? "Refreshing..." : "Refresh Products"}
-              </button>
-            </div>
-          </div>
+      {success && (
+        <Alert
+          type="success"
+          message={success}
+          onDismiss={() => setSuccess("")}
+        />
+      )}
 
-          {/* TABLE INFORMATION */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-            <div>
-              <p className="text-sm font-bold text-slate-800">
-                All Products
-              </p>
+      {/* SUMMARY */}
 
-              <p className="mt-1 text-xs text-slate-400">
-                Product prices are displayed in USD.
-              </p>
-            </div>
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <SummaryCard
+          label="Total Products"
+          value={formatNumber(pagination.total)}
+          description="Products matching current filters"
+          color="blue"
+        />
 
-            <p className="text-xs text-slate-500">
-              Showing{" "}
-              <strong className="text-slate-800">
-                {loading ? "..." : startItem}
-              </strong>
-              {" - "}
-              <strong className="text-slate-800">
-                {loading ? "..." : endItem}
-              </strong>
-              {" of "}
-              <strong className="text-slate-800">
-                {formatNumber(pagination.total)}
-              </strong>
+        <SummaryCard
+          label="Active on This Page"
+          value={formatNumber(activeProductsOnPage)}
+          description="Active products in current results"
+          color="green"
+        />
+
+        <SummaryCard
+          label="Archived on This Page"
+          value={formatNumber(archivedProductsOnPage)}
+          description="Archived products in current results"
+          color="slate"
+        />
+      </section>
+
+      {/* PRODUCT CATALOGUE */}
+
+      <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+
+        {/* CATALOGUE HEADER */}
+
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Inventory Records
+            </h2>
+
+            <p className="mt-1 text-xs text-slate-500">
+              Search, filter and manage your product catalogue.
             </p>
           </div>
 
-          {/* PRODUCTS TABLE */}
-          <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[1300px] text-left text-sm">
-              <thead className="bg-slate-950 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+          <div className="flex items-center gap-2">
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700">
+              {formatNumber(pagination.total)} Records
+            </span>
+          </div>
+        </div>
+
+        {/* SEARCH AND FILTERS */}
+
+        <div className="grid grid-cols-1 gap-3 border-b border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-[minmax(0,1fr)_190px_auto] sm:items-end">
+
+          <div className="min-w-0">
+            <label
+              htmlFor="inventory-search"
+              className="mb-1.5 block text-xs font-semibold text-slate-600"
+            >
+              Search products
+            </label>
+
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+                ⌕
+              </span>
+
+              <input
+                id="inventory-search"
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search name, SKU, barcode, brand or category..."
+                aria-label="Search inventory products"
+                className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-16 text-xs outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10"
+              />
+
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setPage(1);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1.5 text-[10px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <p className="mt-1.5 text-[10px] text-slate-400">
+              Search using product name, SKU, barcode, brand or category.
+            </p>
+          </div>
+
+          <div className="min-w-0">
+            <label
+              htmlFor="inventory-status"
+              className="mb-1.5 block text-xs font-semibold text-slate-600"
+            >
+              Product status
+            </label>
+
+            <select
+              id="inventory-status"
+              value={status}
+              onChange={(event) => {
+                setStatus(event.target.value);
+                setPage(1);
+              }}
+              className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10"
+            >
+              <option value="ACTIVE">Active Products</option>
+              <option value="INACTIVE">Archived Products</option>
+              <option value="ALL">All Products</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={clearFilters}
+            disabled={!search && status === "ACTIVE"}
+            className="h-11 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Reset Filters
+          </button>
+        </div>
+
+        {/* TABLE SUMMARY */}
+
+        <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div>
+            <p className="text-xs font-bold text-slate-800">
+              {status === "ACTIVE"
+                ? "Active Products"
+                : status === "INACTIVE"
+                  ? "Archived Products"
+                  : "All Products"}
+            </p>
+
+            <p className="mt-1 text-[10px] text-slate-400">
+              All product prices are displayed in USD.
+            </p>
+          </div>
+
+          <p className="text-[11px] text-slate-500">
+            Showing{" "}
+            <strong className="text-slate-800">
+              {loading ? "..." : formatNumber(startItem)}
+            </strong>
+            {" – "}
+            <strong className="text-slate-800">
+              {loading ? "..." : formatNumber(endItem)}
+            </strong>
+            {" of "}
+            <strong className="text-slate-800">
+              {formatNumber(pagination.total)}
+            </strong>
+          </p>
+        </div>
+
+        {/* PRODUCT TABLE */}
+
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1100px] text-left text-xs">
+            <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="whitespace-nowrap px-4 py-3">
+                  Product
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3">
+                  SKU
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3">
+                  Brand
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3">
+                  Category
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3 text-right">
+                  Price
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3 text-right">
+                  On Hand
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3 text-right">
+                  Available
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3">
+                  Warehouse Locations
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3">
+                  Status
+                </th>
+
+                <th className="whitespace-nowrap px-4 py-3 text-right">
+                  Actions
+                </th>
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <LoadingRows />
+              ) : products.length === 0 ? (
                 <tr>
-                  <th className="px-5 py-4">Product Information</th>
-                  <th className="px-5 py-4">SKU</th>
-                  <th className="px-5 py-4">Brand</th>
-                  <th className="px-5 py-4">Category</th>
-                  <th className="px-5 py-4 text-right">Price</th>
-                  <th className="px-5 py-4 text-right">On Hand</th>
-                  <th className="px-5 py-4 text-right">Available</th>
-                  <th className="px-5 py-4">Warehouse Locations</th>
-                  <th className="px-5 py-4">Status</th>
-                  <th className="px-5 py-4 text-right">Actions</th>
-                </tr>
-              </thead>
+                  <td colSpan={10} className="px-4 py-16 text-center">
+                    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-xl text-slate-400">
+                      —
+                    </div>
 
-              <tbody className="divide-y divide-slate-100">
-                {loading ? (
-                  <LoadingRows />
-                ) : products.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="px-5 py-20 text-center">
-                      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100 text-xs font-bold uppercase tracking-wide text-slate-400">
-                        No data
-                      </div>
+                    <h3 className="mt-4 text-sm font-bold text-slate-800">
+                      No products found
+                    </h3>
 
-                      <h3 className="mt-4 text-base font-bold text-slate-800">
-                        No products found
-                      </h3>
+                    <p className="mx-auto mt-1 max-w-sm text-xs leading-5 text-slate-500">
+                      {search
+                        ? "No products match your search. Try another name, SKU, barcode or brand."
+                        : "There are no products available for the selected status."}
+                    </p>
 
-                      <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">
-                        {search
-                          ? "No products match your search. Try another product name, SKU or brand."
-                          : "There are currently no products available for the selected filter."}
-                      </p>
-
-                      {search && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSearch("");
-                            setPage(1);
-                          }}
-                          className="mt-4 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700"
-                        >
-                          Clear Search
-                        </button>
-                      )}
-
-                      {!search && canCreate && status !== "INACTIVE" && (
+                    {search || status !== "ACTIVE" ? (
+                      <button
+                        type="button"
+                        onClick={clearFilters}
+                        className="mt-4 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                      >
+                        Reset Filters
+                      </button>
+                    ) : (
+                      canCreate && (
                         <Link
                           href="/dashboard/inventory/add"
-                          className="mt-4 inline-flex rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+                          className="mt-4 inline-flex rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700"
                         >
                           Add Your First Product
                         </Link>
-                      )}
-                    </td>
-                  </tr>
-                ) : (
-                  products.map((product) => (
+                      )
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                products.map((product) => {
+                  const active = isProductActive(product.is_active);
+
+                  return (
                     <tr
                       key={product.id}
                       className="transition-colors hover:bg-blue-50/40"
                     >
-                      <td className="px-5 py-4">
-                        <div className="flex min-w-[230px] items-center gap-3">
+                      {/* PRODUCT */}
+
+                      <td className="px-4 py-3">
+                        <div className="flex min-w-[210px] items-center gap-3">
                           <ProductImage product={product} />
 
                           <div className="min-w-0">
                             <Link
                               href={`/dashboard/inventory/${product.id}`}
-                              className="block max-w-[230px] truncate font-semibold text-slate-800 transition hover:text-blue-700"
+                              className="block max-w-[220px] truncate text-xs font-bold text-slate-800 transition hover:text-blue-700"
                             >
                               {product.name || "Unnamed Product"}
                             </Link>
 
-                            <p className="mt-1 max-w-[230px] truncate text-xs text-slate-400">
+                            <p className="mt-1 max-w-[220px] truncate text-[10px] text-slate-400">
                               {product.description || "No description available"}
                             </p>
                           </div>
                         </div>
                       </td>
 
-                      <td className="px-5 py-4">
-                        <span className="rounded-lg bg-slate-100 px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700">
-                          {product.sku || "-"}
+                      {/* SKU */}
+
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-[10px] font-semibold text-slate-700">
+                          {product.sku || "—"}
                         </span>
                       </td>
 
-                      <td className="px-5 py-4 text-sm text-slate-600">
-                        {product.brand || "-"}
+                      {/* BRAND */}
+
+                      <td className="whitespace-nowrap px-4 py-3 text-[11px] text-slate-600">
+                        {product.brand || "—"}
                       </td>
 
-                      <td className="px-5 py-4">
-                        <span className="rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700">
+                      {/* CATEGORY */}
+
+                      <td className="px-4 py-3">
+                        <span className="inline-block max-w-[130px] truncate rounded-md bg-indigo-50 px-2 py-1 text-[10px] font-medium text-indigo-700">
                           {product.category || "Uncategorized"}
                         </span>
                       </td>
 
-                      <td className="px-5 py-4 text-right font-semibold tabular-nums text-slate-800">
+                      {/* PRICE */}
+
+                      <td className="whitespace-nowrap px-4 py-3 text-right text-xs font-semibold tabular-nums text-slate-800">
                         {formatUSD(product.regular_price)}
                       </td>
 
-                      <td className="px-5 py-4 text-right font-semibold tabular-nums text-slate-700">
+                      {/* ON HAND */}
+
+                      <td className="whitespace-nowrap px-4 py-3 text-right text-xs font-semibold tabular-nums text-slate-700">
                         {formatNumber(product.total_on_hand)}
                       </td>
 
-                      <td className="px-5 py-4 text-right">
-                        <span className="inline-flex rounded-lg bg-emerald-50 px-2.5 py-1.5 font-bold tabular-nums text-emerald-700">
+                      {/* AVAILABLE */}
+
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <span className="inline-flex rounded-md bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold tabular-nums text-emerald-700">
                           {formatNumber(product.total_available)}
                         </span>
                       </td>
 
-                      <td className="px-5 py-4 align-top">
+                      {/* LOCATIONS */}
+
+                      <td className="px-4 py-3 align-top">
                         <LocationBadges product={product} />
                       </td>
 
-                      <td className="px-5 py-4">
-                        <StatusBadge active={Boolean(product.is_active)} />
+                      {/* STATUS */}
+
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <StatusBadge active={active} />
                       </td>
 
-                      <td className="px-5 py-4">
-                        <div className="flex min-w-[190px] justify-end gap-2">
+                      {/* ACTIONS */}
+
+                      <td className="px-4 py-3">
+                        <div className="flex min-w-[165px] items-center justify-end gap-1.5">
                           <Link
                             href={`/dashboard/inventory/${product.id}`}
-                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
                           >
                             View
                           </Link>
 
-                          {product.is_active && canEdit && (
+                          {active && canEdit && (
                             <Link
                               href={`/dashboard/inventory/${product.id}?edit=1`}
-                              className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
+                              className="rounded-lg bg-blue-600 px-3 py-2 text-[10px] font-semibold text-white transition hover:bg-blue-700"
                             >
                               Edit
                             </Link>
                           )}
 
-                          {product.is_active && canDelete && (
+                          {active && canDelete && (
                             <button
                               type="button"
                               onClick={() => deleteProduct(product)}
                               disabled={deletingId === product.id}
-                              className="rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="rounded-lg border border-red-200 bg-white px-3 py-2 text-[10px] font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {deletingId === product.id
                                 ? "Archiving..."
@@ -773,64 +1001,68 @@ export default function InventoryPage() {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* PAGINATION */}
+
+        <div className="flex flex-col gap-3 border-t border-slate-100 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div>
+            <p className="text-xs font-bold text-slate-800">
+              Catalogue Navigation
+            </p>
+
+            <p className="mt-1 text-[10px] text-slate-400">
+              Page {page} of {pagination.totalPages || 1}
+              {" · "}
+              {formatNumber(pagination.total)} total records
+            </p>
           </div>
 
-          {/* PAGINATION */}
-          <div className="flex flex-col gap-4 border-t border-slate-100 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-bold text-slate-800">
-                Catalogue Navigation
-              </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() =>
+                setPage((current) => Math.max(1, current - 1))
+              }
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Previous
+            </button>
 
-              <p className="mt-1 text-xs text-slate-400">
-                Page {page} of {pagination.totalPages || 1}
-              </p>
-            </div>
+            <span className="min-w-[75px] rounded-lg bg-slate-100 px-3 py-2.5 text-center text-xs font-bold text-slate-700">
+              {page} / {pagination.totalPages || 1}
+            </span>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={page <= 1 || loading}
-                onClick={() =>
-                  setPage((current) => Math.max(1, current - 1))
-                }
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Previous
-              </button>
-
-              <span className="min-w-[85px] rounded-xl bg-slate-100 px-3 py-2.5 text-center text-sm font-bold text-slate-700">
-                {page} / {pagination.totalPages || 1}
-              </span>
-
-              <button
-                type="button"
-                disabled={
-                  loading ||
-                  !pagination.totalPages ||
-                  page >= pagination.totalPages
-                }
-                onClick={() =>
-                  setPage((current) => current + 1)
-                }
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Next
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={
+                loading ||
+                !pagination.totalPages ||
+                page >= pagination.totalPages
+              }
+              onClick={() =>
+                setPage((current) => current + 1)
+              }
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next
+            </button>
           </div>
-        </section>
+        </div>
+      </section>
 
-        {/* FOOTER */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 text-xs text-slate-400">
-          <p>Tyre ERP · Inventory Management</p>
-          <p>Product Catalogue Workspace</p>
-        </footer>
-      </div>
-    </main>
+      {/* FOOTER */}
+
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-[10px] text-slate-400">
+        <p>TYRE ERP · Inventory Management</p>
+        <p>Product Catalogue Workspace</p>
+      </footer>
+    </div>
   );
 }

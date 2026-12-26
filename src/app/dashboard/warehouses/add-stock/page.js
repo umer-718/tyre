@@ -874,8 +874,8 @@ useEffect(() => {
                     id="stock-quantity"
                     type="number"
                     min="1"
-                    max="99999999999.999"
-                    step="0.1"
+                    max="99999999999"
+                    step="1"
                     value={quantity}
                     onChange={(event) =>
                       setQuantity(event.target.value)

@@ -5,27 +5,32 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 const inputClass =
-  "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10";
+  "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 function formatQuantity(value) {
   const number = Number(value ?? 0);
-  return Number.isFinite(number) ? number.toFixed(3) : " 00";
+  return Number.isFinite(number) ? number.toFixed(3) : "0.000";
+}
+
+function formatPrice(value, currency = "USD") {
+  const number = Number(value ?? 0);
+  if (!Number.isFinite(number)) return "-";
+  return `${currency} ${number.toFixed(2)}`;
 }
 
 function parseBinLocations(value) {
-  let bins = value || [];
+  if (Array.isArray(value)) return value;
 
-  if (typeof bins === "string") {
+  if (typeof value === "string") {
     try {
-      bins = JSON.parse(bins);
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
-      bins = [];
+      return [];
     }
   }
 
-  if (!Array.isArray(bins)) return [];
-
-  return bins;
+  return [];
 }
 
 function getLocations(row) {
@@ -35,190 +40,324 @@ function getLocations(row) {
     ? bins
     : [
         {
+          warehouse_name: row.warehouse_name || "No warehouse allocation",
+          warehouse_code: row.warehouse_code || "-",
           rack: "Unallocated",
           bin: "-",
-          quantity: row.unallocated_quantity,
+          quantity: row.unallocated_quantity ?? 0,
         },
       ];
 }
 
-function SummaryCard({ label, value, description, accent }) {
-  const accents = {
-    blue: "bg-blue-50 text-blue-700 ring-blue-100",
-    violet: "bg-violet-50 text-violet-700 ring-violet-100",
-    slate: "bg-slate-100 text-slate-700 ring-slate-200",
-    amber: "bg-amber-50 text-amber-700 ring-amber-100",
-    emerald: "bg-emerald-50 text-emerald-700 ring-emerald-100",
+function getProductName(row) {
+  return row.product_name || row.name || "Unnamed product";
+}
+
+function getProductImage(row) {
+  return row.image_url || row.image || "";
+}
+
+function getStock(row, key) {
+  const aliases = {
+    onHand: ["quantity_on_hand", "total_on_hand", "on_hand"],
+    reserved: ["quantity_reserved", "total_reserved", "reserved"],
+    available: ["quantity_available", "total_available", "available"],
+    allocated: ["allocated_quantity", "total_allocated"],
+    unallocated: ["unallocated_quantity", "total_unallocated"],
+    overallocated: ["overallocated_quantity", "total_overallocated"],
+  };
+
+  for (const field of aliases[key] || []) {
+    if (row[field] !== undefined && row[field] !== null) {
+      return Number(row[field]) || 0;
+    }
+  }
+
+  return 0;
+}
+
+function isActive(row) {
+  return (
+    row.is_active === true ||
+    Number(row.is_active) === 1 ||
+    String(row.status || "").toUpperCase() === "ACTIVE"
+  );
+}
+
+/* =========================================================
+   SMALL UI COMPONENTS
+========================================================= */
+
+function SummaryCard({ label, value, description, tone = "slate" }) {
+  const tones = {
+    slate: "bg-slate-100 text-slate-700",
+    blue: "bg-blue-50 text-blue-700",
+    amber: "bg-amber-50 text-amber-700",
+    green: "bg-emerald-50 text-emerald-700",
+    violet: "bg-violet-50 text-violet-700",
   };
 
   return (
-    <div className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-slate-300 hover:shadow-md">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-500">{label}</p>
-          <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            {value}
-          </p>
-          <p className="mt-2 text-xs text-slate-400">{description}</p>
-        </div>
-
-        <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ${
-            accents[accent] || accents.slate
+        <p className="text-sm font-medium text-slate-500">{label}</p>
+        <span
+          className={`rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
+            tones[tone] || tones.slate
           }`}
         >
-          <span className="h-2.5 w-2.5 rounded-full bg-current" />
-        </div>
+          Stock
+        </span>
       </div>
+
+      <p className="mt-4 break-words text-2xl font-bold tracking-tight text-slate-900">
+        {value}
+      </p>
+
+      <p className="mt-2 text-xs leading-5 text-slate-400">
+        {description}
+      </p>
     </div>
   );
 }
 
-function LoadingSkeleton() {
+function ProductImage({ row }) {
+  const [failed, setFailed] = useState(false);
+  const image = getProductImage(row);
+
+  if (!image || failed) {
+    return (
+      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-[10px] font-bold tracking-wider text-slate-400">
+        TYRE
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-3">
-      {Array.from({ length: 5 }).map((_, index) => (
+    <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white p-1">
+      <img
+        src={image}
+        alt={getProductName(row)}
+        className="h-full w-full object-contain"
+        onError={() => setFailed(true)}
+      />
+    </div>
+  );
+}
+
+function StatusBadge({ active }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
+        active
+          ? "bg-emerald-50 text-emerald-700"
+          : "bg-slate-100 text-slate-500"
+      }`}
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          active ? "bg-emerald-500" : "bg-slate-400"
+        }`}
+      />
+      {active ? "Active" : "Archived"}
+    </span>
+  );
+}
+
+function StockValue({ label, value, color = "slate" }) {
+  const colors = {
+    slate: "text-slate-800",
+    amber: "text-amber-700",
+    green: "text-emerald-700",
+    blue: "text-blue-700",
+    red: "text-rose-700",
+  };
+
+  return (
+    <div className="min-w-0">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p
+        className={`mt-1 text-sm font-bold tabular-nums ${
+          colors[color] || colors.slate
+        }`}
+      >
+        {formatQuantity(value)}
+      </p>
+    </div>
+  );
+}
+
+function LocationList({ row }) {
+  const locations = getLocations(row);
+
+  return (
+    <div className="min-w-[220px] space-y-2">
+      {locations.map((location, index) => (
         <div
-          key={index}
-          className="grid grid-cols-4 gap-4 rounded-xl border border-slate-100 p-4"
+          key={`${location.warehouse_id || location.warehouse_code || "warehouse"}-${location.bin_id || location.bin || "bin"}-${index}`}
+          className="rounded-xl border border-slate-200 bg-slate-50 p-3"
         >
-          {Array.from({ length: 4 }).map((__, cell) => (
-            <div
-              key={cell}
-              className="h-4 animate-pulse rounded bg-slate-100"
-            />
-          ))}
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <p className="text-xs font-bold text-slate-800">
+              {location.warehouse_name || "Warehouse"}
+            </p>
+
+            <span className="rounded-md bg-white px-2 py-1 text-[10px] font-semibold text-slate-500">
+              {location.warehouse_code || "-"}
+            </span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
+            <span>
+              Rack: <strong className="text-slate-700">{location.rack || "-"}</strong>
+            </span>
+            <span>
+              Bin: <strong className="text-slate-700">{location.bin || "-"}</strong>
+            </span>
+          </div>
+
+          <div className="mt-2 border-t border-slate-200 pt-2">
+            <p className="text-xs font-semibold text-slate-700">
+              Quantity: {formatQuantity(location.quantity)}
+            </p>
+          </div>
         </div>
       ))}
     </div>
   );
 }
 
-function StockTable({ rows, loading }) {
-  const flattenedRows = useMemo(
-    () =>
-      rows.flatMap((row) =>
-        getLocations(row).map((location, locationIndex) => ({
-          row,
-          location,
-          locationIndex,
-        }))
-      ),
-    [rows]
-  );
-
-  if (loading) {
-    return <LoadingSkeleton />;
-  }
-
-  if (!flattenedRows.length) {
-    return (
-      <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100">
-          <div className="h-7 w-7 rounded-lg border-2 border-slate-400" />
+function LoadingSkeleton() {
+  return (
+    <div className="space-y-3 p-4">
+      {Array.from({ length: 5 }).map((_, index) => (
+        <div
+          key={index}
+          className="flex animate-pulse items-center gap-4 rounded-xl border border-slate-100 p-4"
+        >
+          <div className="h-14 w-14 rounded-xl bg-slate-100" />
+          <div className="flex-1 space-y-2">
+            <div className="h-4 w-1/3 rounded bg-slate-100" />
+            <div className="h-3 w-1/4 rounded bg-slate-100" />
+          </div>
+          <div className="hidden h-10 w-28 rounded bg-slate-100 sm:block" />
         </div>
-        <h3 className="mt-5 text-base font-semibold text-slate-800">
-          No stock records found
-        </h3>
-        <p className="mt-2 max-w-sm text-sm text-slate-500">
-          Try changing your search or selecting another warehouse to find
-          matching stock records.
-        </p>
+      ))}
+    </div>
+  );
+}
+
+/* =========================================================
+   EMPTY STATE
+========================================================= */
+
+function EmptyState({ search, warehouseId }) {
+  const filtered = Boolean(search || warehouseId);
+
+  return (
+    <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
+      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100">
+        <span className="text-2xl text-slate-400">0</span>
       </div>
-    );
+
+      <h3 className="mt-5 text-base font-bold text-slate-800">
+        {filtered ? "No matching products" : "No stock records found"}
+      </h3>
+
+      <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
+        {filtered
+          ? "Try another search term or remove your warehouse filter."
+          : "There are currently no products available in this report."}
+      </p>
+    </div>
+  );
+}
+
+/* =========================================================
+   STOCK TABLE
+========================================================= */
+
+function StockTable({ rows, loading, search, warehouseId }) {
+  if (loading) return <LoadingSkeleton />;
+
+  if (!rows.length) {
+    return <EmptyState search={search} warehouseId={warehouseId} />;
   }
 
   return (
     <>
       {/* Desktop table */}
-      <div className="hidden overflow-x-auto lg:block">
+      <div className="hidden overflow-x-auto xl:block">
         <table className="w-full min-w-[1450px] border-collapse text-left text-sm">
           <thead>
-            <tr className="border-y border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <th className="px-4 py-4 font-semibold">Product</th>
-              <th className="px-4 py-4 font-semibold">Warehouse</th>
-              <th className="px-4 py-4 font-semibold">Rack</th>
-              <th className="px-4 py-4 font-semibold">Bin</th>
-              <th className="px-4 py-4 text-right font-semibold">Bin Qty</th>
-              <th className="px-4 py-4 text-right font-semibold">Allocated</th>
-              <th className="px-4 py-4 text-right font-semibold">Unallocated</th>
-              <th className="px-4 py-4 text-right font-semibold">Overallocated</th>
-              <th className="px-4 py-4 text-right font-semibold">On Hand</th>
-              <th className="px-4 py-4 text-right font-semibold">Reserved</th>
-              <th className="px-4 py-4 text-right font-semibold">Available</th>
+            <tr className="border-y border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+              <th className="px-5 py-4 font-bold">Product</th>
+              <th className="px-4 py-4 font-bold">SKU</th>
+              <th className="px-4 py-4 font-bold">Brand</th>
+              <th className="px-4 py-4 font-bold">Category</th>
+              <th className="px-4 py-4 text-right font-bold">Price</th>
+              <th className="px-4 py-4 text-right font-bold">On Hand</th>
+              <th className="px-4 py-4 text-right font-bold">Reserved</th>
+              <th className="px-4 py-4 text-right font-bold">Available</th>
+              <th className="px-4 py-4 font-bold">Warehouse Locations</th>
+              <th className="px-4 py-4 font-bold">Status</th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-slate-100">
-            {flattenedRows.map(({ row, location, locationIndex }) => (
+            {rows.map((row, index) => (
               <tr
-                key={`${row.product_id}-${row.warehouse_id}-${locationIndex}`}
-                className="transition hover:bg-blue-50/40"
+                key={`${row.product_id || row.id || "product"}-${row.warehouse_id || "all"}-${index}`}
+                className="transition hover:bg-blue-50/30"
               >
-                <td className="px-4 py-4">
-                  <p className="font-semibold text-slate-800">
-                    {row.product_name || "Unnamed product"}
-                  </p>
-                  <p className="mt-1 text-xs font-medium text-slate-400">
-                    SKU: {row.sku || "-"}
-                  </p>
+                <td className="px-5 py-4">
+                  <div className="flex min-w-[230px] items-center gap-3">
+                    <ProductImage row={row} />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-800">
+                        {getProductName(row)}
+                      </p>
+                      <p className="mt-1 line-clamp-2 max-w-[250px] text-xs leading-5 text-slate-400">
+                        {row.description || "No description available"}
+                      </p>
+                    </div>
+                  </div>
                 </td>
 
-                <td className="px-4 py-4">
-                  <p className="font-medium text-slate-700">
-                    {row.warehouse_name || "-"}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {row.warehouse_code || "-"}
-                  </p>
+                <td className="px-4 py-4 font-semibold text-slate-700">
+                  {row.sku || "-"}
                 </td>
 
                 <td className="px-4 py-4 text-slate-600">
-                  {location.rack || "-"}
+                  {row.brand || "-"}
                 </td>
 
-                <td className="px-4 py-4">
-                  <span className="inline-flex rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                    {location.bin || "-"}
-                  </span>
-                </td>
-
-                <td className="px-4 py-4 text-right font-medium tabular-nums text-slate-700">
-                  {formatQuantity(location.quantity)}
-                </td>
-
-                <td className="px-4 py-4 text-right tabular-nums text-slate-600">
-                  {formatQuantity(row.allocated_quantity)}
-                </td>
-
-                <td className="px-4 py-4 text-right tabular-nums text-slate-600">
-                  {formatQuantity(row.unallocated_quantity)}
-                </td>
-
-                <td className="px-4 py-4 text-right tabular-nums">
-                  <span
-                    className={
-                      Number(row.overallocated_quantity || 0) > 0
-                        ? "font-semibold text-rose-600"
-                        : "text-slate-600"
-                    }
-                  >
-                    {formatQuantity(row.overallocated_quantity)}
-                  </span>
+                <td className="px-4 py-4 text-slate-600">
+                  {row.category || "-"}
                 </td>
 
                 <td className="px-4 py-4 text-right font-medium tabular-nums text-slate-700">
-                  {formatQuantity(row.quantity_on_hand)}
+                  {formatPrice(row.regular_price, row.currency)}
+                </td>
+
+                <td className="px-4 py-4 text-right font-semibold tabular-nums text-slate-800">
+                  {formatQuantity(getStock(row, "onHand"))}
                 </td>
 
                 <td className="px-4 py-4 text-right tabular-nums text-amber-700">
-                  {formatQuantity(row.quantity_reserved)}
+                  {formatQuantity(getStock(row, "reserved"))}
                 </td>
 
-                <td className="px-4 py-4 text-right">
-                  <span className="font-bold tabular-nums text-emerald-700">
-                    {formatQuantity(row.quantity_available)}
-                  </span>
+                <td className="px-4 py-4 text-right font-bold tabular-nums text-emerald-700">
+                  {formatQuantity(getStock(row, "available"))}
+                </td>
+
+                <td className="px-4 py-4">
+                  <LocationList row={row} />
+                </td>
+
+                <td className="px-4 py-4">
+                  <StatusBadge active={isActive(row)} />
                 </td>
               </tr>
             ))}
@@ -226,80 +365,58 @@ function StockTable({ rows, loading }) {
         </table>
       </div>
 
-      {/* Mobile and tablet cards */}
-      <div className="space-y-3 p-3 lg:hidden">
-        {flattenedRows.map(({ row, location, locationIndex }) => (
+      {/* Tablet and mobile cards */}
+      <div className="space-y-3 p-3 xl:hidden">
+        {rows.map((row, index) => (
           <article
-            key={`${row.product_id}-${row.warehouse_id}-${locationIndex}`}
-            className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            key={`${row.product_id || row.id || "product"}-${row.warehouse_id || "all"}-${index}`}
+            className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
           >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="font-semibold text-slate-900">
-                  {row.product_name || "Unnamed product"}
-                </h3>
+            <div className="flex items-start gap-3">
+              <ProductImage row={row} />
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h3 className="font-bold text-slate-900">
+                    {getProductName(row)}
+                  </h3>
+                  <StatusBadge active={isActive(row)} />
+                </div>
+
                 <p className="mt-1 text-xs text-slate-500">
-                  SKU: {row.sku || "-"}
+                  SKU: <strong className="text-slate-700">{row.sku || "-"}</strong>
+                </p>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  {row.brand || "-"} / {row.category || "-"}
+                </p>
+
+                <p className="mt-2 text-sm font-semibold text-slate-800">
+                  {formatPrice(row.regular_price, row.currency)}
                 </p>
               </div>
-
-              <span className="rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-bold text-emerald-700">
-                {formatQuantity(row.quantity_available)} available
-              </span>
             </div>
 
-            <div className="mt-4 rounded-xl bg-slate-50 p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Warehouse location
-              </p>
-              <p className="mt-2 text-sm font-semibold text-slate-800">
-                {row.warehouse_name || "-"}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {row.warehouse_code || "-"} / {location.rack || "-"} /{" "}
-                {location.bin || "-"}
-              </p>
-              <p className="mt-2 text-sm text-slate-600">
-                Bin quantity:{" "}
-                <span className="font-semibold text-slate-800">
-                  {formatQuantity(location.quantity)}
-                </span>
-              </p>
+            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-4">
+              <StockValue label="On Hand" value={getStock(row, "onHand")} />
+              <StockValue label="Reserved" value={getStock(row, "reserved")} color="amber" />
+              <StockValue label="Available" value={getStock(row, "available")} color="green" />
+              <StockValue label="Allocated" value={getStock(row, "allocated")} color="blue" />
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {[
-                ["On Hand", row.quantity_on_hand, "slate"],
-                ["Reserved", row.quantity_reserved, "amber"],
-                ["Allocated", row.allocated_quantity, "blue"],
-                ["Unallocated", row.unallocated_quantity, "slate"],
-                ["Overallocated", row.overallocated_quantity, "rose"],
-                ["Available", row.quantity_available, "emerald"],
-              ].map(([label, value, color]) => {
-                const colors = {
-                  slate: "text-slate-800",
-                  amber: "text-amber-700",
-                  blue: "text-blue-700",
-                  rose: "text-rose-700",
-                  emerald: "text-emerald-700",
-                };
+            <div className="mt-4">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+                Warehouse Locations
+              </p>
+              <LocationList row={row} />
+            </div>
 
-                return (
-                  <div
-                    key={label}
-                    className="rounded-lg border border-slate-100 p-3"
-                  >
-                    <p className="text-xs text-slate-500">{label}</p>
-                    <p
-                      className={`mt-1 text-sm font-bold tabular-nums ${
-                        colors[color]
-                      }`}
-                    >
-                      {formatQuantity(value)}
-                    </p>
-                  </div>
-                );
-              })}
+            <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-3">
+              <StockValue label="Unallocated" value={getStock(row, "unallocated")} />
+              <StockValue label="Overallocated" value={getStock(row, "overallocated")} color="red" />
+              <div className="hidden sm:block">
+                <StockValue label="Available" value={getStock(row, "available")} color="green" />
+              </div>
             </div>
           </article>
         ))}
@@ -308,31 +425,93 @@ function StockTable({ rows, loading }) {
   );
 }
 
+/* =========================================================
+   MAIN PAGE
+========================================================= */
+
 export default function WarehouseStockReportPage() {
-  const [permissions, setPermissions] = useState([]);
-  const [permissionsLoaded, setPermissionsLoaded] = useState(false);
-
-  const canView = permissions.some(
-    (permission) =>
-      permission.module_key === "warehouses" &&
-      permission.action === "view"
-  );
-
   const [rows, setRows] = useState([]);
   const [totals, setTotals] = useState({});
   const [warehouses, setWarehouses] = useState([]);
 
   const [warehouseId, setWarehouseId] = useState("");
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [warehousesLoading, setWarehousesLoading] = useState(true);
 
   const activeWarehouses = useMemo(
-    () => warehouses.filter((warehouse) => warehouse.is_active),
+    () =>
+      warehouses.filter(
+        (warehouse) =>
+          warehouse.is_active === true ||
+          Number(warehouse.is_active) === 1
+      ),
     [warehouses]
   );
+
+  /* =====================================================
+     DEBOUNCED SEARCH
+  ===================================================== */
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setAppliedSearch(search.trim());
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  /* =====================================================
+     LOAD WAREHOUSES
+  ===================================================== */
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadWarehouses() {
+      setWarehousesLoading(true);
+
+      try {
+        const response = await fetch("/api/warehouses", {
+          cache: "no-store",
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Unable to load warehouses.");
+        }
+
+        if (!cancelled) {
+          setWarehouses(
+            Array.isArray(data.warehouses) ? data.warehouses : []
+          );
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Unable to load warehouses.");
+        }
+      } finally {
+        if (!cancelled) {
+          setWarehousesLoading(false);
+        }
+      }
+    }
+
+    loadWarehouses();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /* =====================================================
+     LOAD STOCK REPORT
+  ===================================================== */
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -345,8 +524,8 @@ export default function WarehouseStockReportPage() {
         query.set("warehouseId", warehouseId);
       }
 
-      if (search.trim()) {
-        query.set("search", search.trim());
+      if (appliedSearch) {
+        query.set("search", appliedSearch);
       }
 
       const response = await fetch(
@@ -360,7 +539,7 @@ export default function WarehouseStockReportPage() {
         throw new Error(data.message || "Unable to load report.");
       }
 
-      setRows(data.rows || []);
+      setRows(Array.isArray(data.rows) ? data.rows : []);
       setTotals(data.totals || {});
     } catch (err) {
       setError(err.message || "Unable to load warehouse stock report.");
@@ -369,102 +548,16 @@ export default function WarehouseStockReportPage() {
     } finally {
       setLoading(false);
     }
-  }, [warehouseId, search]);
+  }, [warehouseId, appliedSearch]);
 
-  // Load current user's permissions
   useEffect(() => {
-    let cancelled = false;
+    loadReport();
+  }, [loadReport]);
 
-    async function loadPermissions() {
-      try {
-        const response = await fetch("/api/permissions/current", {
-          cache: "no-store",
-        });
+  /* =====================================================
+     CSV EXPORT
+  ===================================================== */
 
-        if (!response.ok) {
-          throw new Error("Unable to load permissions.");
-        }
-
-        const data = await response.json();
-
-        if (cancelled) return;
-
-        setPermissions(data.permissions || []);
-        setPermissionsLoaded(true);
-      } catch (err) {
-        if (cancelled) return;
-
-        setError(err.message || "Unable to load permissions.");
-        setPermissionsLoaded(true);
-      }
-    }
-
-    loadPermissions();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Load warehouses
-  useEffect(() => {
-    if (!canView) return;
-
-    let cancelled = false;
-
-    async function loadWarehouses() {
-      try {
-        const response = await fetch("/api/warehouses", {
-          cache: "no-store",
-        });
-
-        const data = await response.json();
-
-        if (!response.ok || !data.success) {
-          throw new Error(data.message || "Unable to load warehouses.");
-        }
-
-        if (!cancelled) {
-          setWarehouses(data.warehouses || []);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err.message || "Unable to load warehouses.");
-        }
-      }
-    }
-
-    loadWarehouses();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [canView]);
-
-  // Reload report when filters change
-  useEffect(() => {
-    if (!canView) return;
-
-    let cancelled = false;
-
-    async function refreshReport() {
-      try {
-        await loadReport();
-      } catch {
-        // loadReport handles and displays request errors.
-      }
-    }
-
-    if (!cancelled) {
-      refreshReport();
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [canView, loadReport]);
-
-  // Export report as CSV
   function exportCSV() {
     if (!rows.length || exporting) return;
 
@@ -474,6 +567,9 @@ export default function WarehouseStockReportPage() {
       const headers = [
         "SKU",
         "Product",
+        "Brand",
+        "Category",
+        "Price",
         "Warehouse",
         "Warehouse Code",
         "Rack",
@@ -485,28 +581,41 @@ export default function WarehouseStockReportPage() {
         "On Hand",
         "Reserved",
         "Available",
+        "Status",
       ];
 
       const values = rows.flatMap((row) =>
         getLocations(row).map((location) => [
           row.sku,
-          row.product_name,
-          row.warehouse_name,
-          row.warehouse_code,
+          getProductName(row),
+          row.brand,
+          row.category,
+          row.regular_price,
+          location.warehouse_name,
+          location.warehouse_code,
           location.rack,
           location.bin,
           location.quantity,
-          row.allocated_quantity,
-          row.unallocated_quantity,
-          row.overallocated_quantity,
-          row.quantity_on_hand,
-          row.quantity_reserved,
-          row.quantity_available,
+          getStock(row, "allocated"),
+          getStock(row, "unallocated"),
+          getStock(row, "overallocated"),
+          getStock(row, "onHand"),
+          getStock(row, "reserved"),
+          getStock(row, "available"),
+          isActive(row) ? "Active" : "Archived",
         ])
       );
 
-      const escapeCSV = (value) =>
-        `"${String(value ?? "").replace(/"/g, '""')}"`;
+      const escapeCSV = (value) => {
+        let text = String(value ?? "");
+
+        // Prevent spreadsheet formula execution for text fields.
+        if (/^[=+\-@\t\r]/.test(text)) {
+          text = `'${text}`;
+        }
+
+        return `"${text.replace(/"/g, '""')}"`;
+      };
 
       const csv = [headers, ...values]
         .map((line) => line.map(escapeCSV).join(","))
@@ -534,139 +643,114 @@ export default function WarehouseStockReportPage() {
     }
   }
 
-  // Permission loading state
-  if (!permissionsLoaded) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
-          <h2 className="mt-5 font-semibold text-slate-800">
-            Checking access
-          </h2>
-          <p className="mt-2 text-sm text-slate-500">
-            Verifying your warehouse report permissions.
-          </p>
-        </div>
-      </main>
-    );
-  }
-
-  // Permission denied state
-  if (!canView) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50">
-            <span className="h-4 w-4 rounded-full border-2 border-rose-500" />
-          </div>
-
-          <h1 className="mt-5 text-xl font-bold text-slate-900">
-            Access restricted
-          </h1>
-
-          <p className="mt-2 text-sm leading-6 text-slate-500">
-            You do not have permission to view warehouse stock reports.
-            Contact your administrator if you need access.
-          </p>
-
-          <Link
-            href="/dashboard"
-            className="mt-6 inline-flex rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800"
-          >
-            Return to dashboard
-          </Link>
-        </div>
-      </main>
-    );
-  }
+  /* =====================================================
+     SUMMARY
+  ===================================================== */
 
   const summaryCards = [
     {
       label: "Products",
-      value: totals.products ?? 0,
+      value: totals.products ?? rows.length,
       description: "Products in this report",
-      accent: "blue",
+      tone: "blue",
     },
     {
       label: "Warehouses",
-      value: totals.warehouses ?? 0,
+      value: totals.warehouses ?? activeWarehouses.length,
       description: "Warehouses represented",
-      accent: "violet",
+      tone: "violet",
     },
     {
       label: "Total On Hand",
-      value: formatQuantity(totals.onHand),
+      value: formatQuantity(totals.on_hand),
       description: "Physical stock quantity",
-      accent: "slate",
+      tone: "slate",
     },
     {
       label: "Total Reserved",
       value: formatQuantity(totals.reserved),
-      description: "Quantity reserved",
-      accent: "amber",
+      description: "Stock reserved for orders",
+      tone: "amber",
     },
     {
       label: "Total Available",
       value: formatQuantity(totals.available),
-      description: "Quantity available for use",
-      accent: "emerald",
+      description: "Stock available for use",
+      tone: "green",
     },
   ];
 
-  return (
-    <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-[1700px] space-y-6">
+  const hasFilters = Boolean(search || warehouseId);
 
-        {/* Page header */}
-        <section className="overflow-hidden rounded-2xl bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 shadow-sm">
-          <div className="flex flex-col justify-between gap-6 px-5 py-7 sm:px-8 sm:py-9 lg:flex-row lg:items-center">
+  function clearFilters() {
+    setSearch("");
+    setAppliedSearch("");
+    setWarehouseId("");
+  }
+
+  /* =====================================================
+     RENDER
+  ===================================================== */
+
+  return (
+    <main className="min-h-screen bg-slate-50 px-3 py-5 sm:px-5 sm:py-7 lg:px-8">
+      <div className="mx-auto max-w-[1750px] space-y-6">
+
+        {/* Page heading */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+          <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
             <div>
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-400/10 px-3 py-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-                <span className="text-xs font-semibold uppercase tracking-wider text-blue-200">
-                  Warehouse management
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-blue-50 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                  Inventory Management
+                </span>
+
+                <span className="text-xs text-slate-400">
+                  Reports / Warehouse Stock
                 </span>
               </div>
 
-              <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+              <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
                 Warehouse Stock Report
               </h1>
 
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-                Monitor product quantities, bin allocations, reservations and
-                available inventory across your warehouses.
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
+                Monitor product quantities, reserved stock and warehouse
+                rack/bin allocations from one place.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={loadReport}
+                disabled={loading}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              >
+                {loading ? "Refreshing..." : "Refresh Report"}
+              </button>
+
               <button
                 type="button"
                 onClick={exportCSV}
                 disabled={!rows.length || loading || exporting}
-                className="inline-flex items-center justify-center rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {exporting ? "Exporting..." : "Export CSV"}
               </button>
-
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/15"
-              >
-                Dashboard
-              </Link>
             </div>
           </div>
         </section>
 
-        {/* Error message */}
+        {/* Error */}
         {error && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3"
+            className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3"
           >
             <div>
               <p className="text-sm font-semibold text-rose-800">
-                Something went wrong
+                Unable to complete the request
               </p>
               <p className="mt-1 text-sm text-rose-700">{error}</p>
             </div>
@@ -674,84 +758,101 @@ export default function WarehouseStockReportPage() {
             <button
               type="button"
               onClick={() => setError("")}
-              className="rounded-lg px-3 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+              className="rounded-lg px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
             >
               Dismiss
             </button>
           </div>
         )}
 
-        {/* Summary cards */}
+        {/* Summary */}
         <section>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Stock overview
+                Stock Overview
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Key inventory figures for the selected report.
+                Key inventory figures for the current report.
               </p>
             </div>
 
-            <span className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-500">
-              Live report data
-            </span>
+            <p className="text-xs text-slate-400">
+              {loading ? "Updating figures..." : "Latest report figures"}
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
             {summaryCards.map((card) => (
               <SummaryCard key={card.label} {...card} />
             ))}
           </div>
         </section>
 
-        {/* Report content */}
+        {/* Report */}
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
 
-          {/* Section heading */}
+          {/* Report heading */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Stock details
+                Product Stock Details
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Search and review warehouse-level product stock.
+                Search products and view their warehouse allocations.
               </p>
             </div>
 
-            <span className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
-              {rows.length} product records
-            </span>
+            <div className="rounded-xl bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700">
+              {loading ? "Loading..." : `${rows.length} products`}
+            </div>
           </div>
 
           {/* Filters */}
           <div className="border-b border-slate-100 bg-slate-50/70 p-4 sm:p-5">
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1.5fr_1fr_auto]">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(230px,1fr)]">
 
               <div>
                 <label
                   htmlFor="stock-search"
-                  className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+                  className="mb-2 block text-sm font-semibold text-slate-700"
                 >
                   Search products
                 </label>
 
-                <input
-                  id="stock-search"
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search by SKU or product name..."
-                  className={inputClass}
-                />
+                <div className="relative">
+                  <input
+                    id="stock-search"
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search by product name, SKU, brand or category..."
+                    className={`${inputClass} pr-10`}
+                  />
+
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      aria-label="Clear search"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Search updates automatically as you type.
+                </p>
               </div>
 
               <div>
                 <label
                   htmlFor="warehouse-filter"
-                  className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+                  className="mb-2 block text-sm font-semibold text-slate-700"
                 >
-                  Select warehouse
+                  Filter by warehouse
                 </label>
 
                 <select
@@ -759,8 +860,13 @@ export default function WarehouseStockReportPage() {
                   value={warehouseId}
                   onChange={(event) => setWarehouseId(event.target.value)}
                   className={inputClass}
+                  disabled={warehousesLoading}
                 >
-                  <option value="">All accessible warehouses</option>
+                  <option value="">
+                    {warehousesLoading
+                      ? "Loading warehouses..."
+                      : "All active warehouses"}
+                  </option>
 
                   {activeWarehouses.map((warehouse) => (
                     <option key={warehouse.id} value={warehouse.id}>
@@ -769,32 +875,18 @@ export default function WarehouseStockReportPage() {
                   ))}
                 </select>
               </div>
-
-              <div className="flex items-end">
-                <button
-                  type="button"
-                  onClick={loadReport}
-                  disabled={loading}
-                  className="w-full rounded-xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 lg:w-auto"
-                >
-                  {loading ? "Refreshing..." : "Refresh report"}
-                </button>
-              </div>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-400">
-                Search by product name or SKU and filter by warehouse.
+                Stock information is read-only on this report.
               </p>
 
-              {(search || warehouseId) && (
+              {hasFilters && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearch("");
-                    setWarehouseId("");
-                  }}
-                  className="text-xs font-semibold text-blue-700 transition hover:text-blue-900"
+                  onClick={clearFilters}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-100"
                 >
                   Clear all filters
                 </button>
@@ -803,17 +895,21 @@ export default function WarehouseStockReportPage() {
           </div>
 
           {/* Table */}
-          <StockTable rows={rows} loading={loading} />
+          <StockTable
+            rows={rows}
+            loading={loading}
+            search={search}
+            warehouseId={warehouseId}
+          />
 
           {/* Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-5 py-4">
+          <div className="flex flex-col gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-5 text-slate-500">
-              Report includes active products and active warehouses
-              accessible to your account.
+              Archived products are retained when returned by the report API.
             </p>
 
             <p className="text-xs font-medium text-slate-400">
-              Quantities displayed to 3 decimal places
+              All stock quantities are shown to 3 decimal places.
             </p>
           </div>
         </section>

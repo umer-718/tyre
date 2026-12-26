@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -33,35 +32,6 @@ function getStatusClass(status) {
   }
 }
 
-function SummaryCard({ title, value, description, accent }) {
-  const accentClasses = {
-    blue: "bg-blue-50 text-blue-700",
-    amber: "bg-amber-50 text-amber-700",
-    green: "bg-green-50 text-green-700",
-    red: "bg-red-50 text-red-700",
-  };
-
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-slate-500">{title}</p>
-          <p className="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">
-            {value}
-          </p>
-          <p className="mt-2 text-xs text-slate-400">{description}</p>
-        </div>
-
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ${accentClasses[accent]}`}
-        >
-          {value}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function LoadingState() {
   return (
     <div className="space-y-3 p-6">
@@ -71,10 +41,12 @@ function LoadingState() {
           className="flex animate-pulse items-center gap-4 rounded-xl border border-slate-100 p-4"
         >
           <div className="h-11 w-11 rounded-full bg-slate-200" />
+
           <div className="flex-1 space-y-2">
             <div className="h-3 w-1/3 rounded bg-slate-200" />
             <div className="h-3 w-1/2 rounded bg-slate-100" />
           </div>
+
           <div className="h-7 w-20 rounded-full bg-slate-100" />
         </div>
       ))}
@@ -225,14 +197,6 @@ export default function UserManagementPage() {
     (user) => user.status === "PENDING"
   ).length;
 
-  const activeCount = users.filter(
-    (user) => user.status === "ACTIVE"
-  ).length;
-
-  const rejectedCount = users.filter(
-    (user) => user.status === "REJECTED"
-  ).length;
-
   const filteredUsers = useMemo(() => {
     const query = search.trim().toLowerCase();
 
@@ -283,86 +247,18 @@ export default function UserManagementPage() {
     setStatusFilter("ALL");
   }
 
-  function clearSearch() {
-    setSearch("");
-    setDropdownOpen(false);
-  }
-
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 sm:px-6 sm:py-8 lg:px-8">
       <div className="mx-auto max-w-7xl">
 
-        {/* Page Header */}
-        <div className="mb-7">
-          <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 px-6 py-8 shadow-xl sm:px-9 sm:py-10">
-
-            <div className="mb-7">
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center rounded-xl border border-blue-500 bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:border-blue-700 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-400/30"
-              >
-                Back to Dashboard
-              </Link>
-            </div>
-
-            <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
-              <div className="max-w-2xl">
-                <span className="inline-flex rounded-full border border-blue-400/30 bg-blue-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-widest text-blue-300">
-                  Administration
-                </span>
-
-                <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-                  User Management
-                </h1>
-
-                <p className="mt-3 text-sm leading-7 text-slate-300 sm:text-base">
-                  Manage registered accounts, review registration
-                  requests, and control user account approvals from
-                  one central dashboard.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={loadUsers}
-                disabled={loading}
-                className="shrink-0 rounded-xl border border-white/20 bg-white/10 px-6 py-3 text-sm font-bold text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {loading ? "Refreshing..." : "Refresh Users"}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Summary Cards */}
-        <div className="mb-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
-            title="Total Users"
-            value={users.length}
-            description="All registered accounts"
-            accent="blue"
-          />
-
-          <SummaryCard
-            title="Pending Requests"
-            value={pendingCount}
-            description="Waiting for approval"
-            accent="amber"
-          />
-
-          <SummaryCard
-            title="Active Users"
-            value={activeCount}
-            description="Approved accounts"
-            accent="green"
-          />
-
-          <SummaryCard
-            title="Rejected Users"
-            value={rejectedCount}
-            description="Rejected registrations"
-            accent="red"
-          />
+        {/* Back to Dashboard */}
+        <div className="mb-6">
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center rounded-xl border border-blue-500 bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:border-blue-700 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-400/30"
+          >
+            Back to Dashboard
+          </Link>
         </div>
 
         {/* Alerts */}
@@ -375,7 +271,10 @@ export default function UserManagementPage() {
               <p className="text-sm font-bold text-green-800">
                 Operation successful
               </p>
-              <p className="mt-1 text-sm text-green-700">{message}</p>
+
+              <p className="mt-1 text-sm text-green-700">
+                {message}
+              </p>
             </div>
 
             <button
@@ -397,7 +296,10 @@ export default function UserManagementPage() {
               <p className="text-sm font-bold text-red-800">
                 Something went wrong
               </p>
-              <p className="mt-1 text-sm text-red-700">{error}</p>
+
+              <p className="mt-1 text-sm text-red-700">
+                {error}
+              </p>
             </div>
 
             <button
@@ -420,6 +322,7 @@ export default function UserManagementPage() {
                 <h2 className="text-xl font-bold tracking-tight text-slate-900">
                   Registered Accounts
                 </h2>
+
                 <p className="mt-1 text-sm text-slate-500">
                   View and manage all user registrations.
                 </p>
@@ -469,6 +372,7 @@ export default function UserManagementPage() {
                             <p className="text-sm font-semibold text-slate-700">
                               No matching users found
                             </p>
+
                             <p className="mt-1 text-xs text-slate-400">
                               Try another name, email, phone, or role.
                             </p>
@@ -504,7 +408,8 @@ export default function UserManagementPage() {
                                   </span>
 
                                   <span className="mt-1 block text-xs text-slate-400">
-                                    {user.role || "No role"} · {user.status || "UNKNOWN"}
+                                    {user.role || "No role"} ·{" "}
+                                    {user.status || "UNKNOWN"}
                                   </span>
                                 </span>
                               </button>
@@ -533,6 +438,16 @@ export default function UserManagementPage() {
                   <option value="ACTIVE">Active</option>
                   <option value="REJECTED">Rejected</option>
                 </select>
+
+                {/* Refresh Users */}
+                <button
+                  type="button"
+                  onClick={loadUsers}
+                  disabled={loading}
+                  className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {loading ? "Refreshing..." : "Refresh Users"}
+                </button>
               </div>
             </div>
 

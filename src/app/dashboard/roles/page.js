@@ -1,25 +1,28 @@
+
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 /* =========================================================
-   VISIBLE ROLE MANAGEMENT MODULES
-
-   WooCommerce is included.
-   Vehicle Fitment is included.
-   Sales and Purchasing use Inventory permissions.
-   Hidden module permissions are preserved when saving.
+   ROLE MANAGEMENT CONFIGURATION
 ========================================================= */
 
 const VISIBLE_MODULES = [
-  "dashboard",
   "inventory",
+  "product_pricing",
   "warehouses",
   "fitment",
-  "woocommerce",
-  "users",
-  "settings",
+  "chart_of_accounts",
+  "sales",
+  "purchases",
+];
+
+const VISIBLE_ACTIONS = [
+  "view",
+  "create",
+  "update",
+  "delete",
 ];
 
 const FULL_ACCESS_ROLES = ["ADMIN", "MANAGER"];
@@ -34,6 +37,10 @@ function normalizeRole(value) {
   return String(value ?? "").trim().toUpperCase();
 }
 
+function normalizeAction(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
 function isProtectedRoleName(name) {
   return FULL_ACCESS_ROLES.includes(normalizeRole(name));
 }
@@ -45,49 +52,6 @@ function isEmployeeRole(name) {
 function isEditableRole(role) {
   if (!role) return false;
   return !isProtectedRoleName(role.name);
-}
-
-function StatCard({
-  title,
-  value,
-  description,
-  accent = "blue",
-}) {
-  const accents = {
-    blue: "bg-blue-50 text-blue-700",
-    emerald: "bg-emerald-50 text-emerald-700",
-    violet: "bg-violet-50 text-violet-700",
-  };
-
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-500">
-            {title}
-          </p>
-
-          <p className="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">
-            {value}
-          </p>
-
-          <p className="mt-1 text-xs text-slate-400">
-            {description}
-          </p>
-        </div>
-
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ${accents[accent]}`}
-        >
-          {accent === "blue"
-            ? "R"
-            : accent === "emerald"
-              ? "M"
-              : "P"}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function Alert({
@@ -209,15 +173,40 @@ export default function RolesPage() {
     );
   }, [modules]);
 
+  /* =========================================================
+     FILTER PERMISSIONS
+  ========================================================= */
+
   const visiblePermissions = useMemo(() => {
     const visibleModuleIds = new Set(
       visibleModules.map((module) => String(module.id))
     );
 
-    return permissions.filter((permission) =>
-      visibleModuleIds.has(String(permission.module_id))
-    );
+    return permissions.filter((permission) => {
+      const moduleIsVisible = visibleModuleIds.has(
+        String(permission.module_id)
+      );
+
+      const actionIsVisible = VISIBLE_ACTIONS.includes(
+        normalizeAction(permission.action)
+      );
+
+      return moduleIsVisible && actionIsVisible;
+    });
   }, [permissions, visibleModules]);
+
+  const getVisiblePermissionCount = useCallback(
+    (role) => {
+      const rolePermissionIds = new Set(
+        (role?.permissions || []).map((id) => String(id))
+      );
+
+      return visiblePermissions.filter((permission) =>
+        rolePermissionIds.has(String(permission.id))
+      ).length;
+    },
+    [visiblePermissions]
+  );
 
   /* =========================================================
      FILTER ROLES
@@ -247,32 +236,29 @@ export default function RolesPage() {
 
   /* =========================================================
      SELECT ROLE
-
-     Hidden permissions are preserved.
-     ADMIN and MANAGER receive full access.
   ========================================================= */
 
   const selectRole = useCallback((role, allPermissions = []) => {
-  if (!role) return;
+    if (!role) return;
 
-  setSelectedRoleId(String(role.id));
+    setSelectedRoleId(String(role.id));
 
-  const protectedRole = isProtectedRoleName(role.name);
+    const protectedRole = isProtectedRoleName(role.name);
 
-  const permissionIds = protectedRole
-    ? allPermissions.map((permission) => String(permission.id))
-    : (role.permissions || []).map((id) => String(id));
+    const permissionIds = protectedRole
+      ? allPermissions.map((permission) => String(permission.id))
+      : (role.permissions || []).map((id) => String(id));
 
-  setSelectedPermissions([...new Set(permissionIds)]);
-  setRoleName(role.name || "");
-  setDescription(role.description || "");
+    setSelectedPermissions([...new Set(permissionIds)]);
+    setRoleName(role.name || "");
+    setDescription(role.description || "");
 
-  setRoleSearch("");
-  setRoleDropdownOpen(false);
+    setRoleSearch("");
+    setRoleDropdownOpen(false);
 
-  setError("");
-  setMessage("");
-}, []);
+    setError("");
+    setMessage("");
+  }, []);
 
   /* =========================================================
      LOAD ROLES
@@ -395,13 +381,27 @@ export default function RolesPage() {
   const groupedPermissions = useMemo(() => {
     return visibleModules.map((module) => ({
       ...module,
-      permissions: visiblePermissions.filter(
-        (permission) =>
-          String(permission.module_id) ===
-          String(module.id)
-      ),
+      permissions: visiblePermissions
+        .filter(
+          (permission) =>
+            String(permission.module_id) ===
+            String(module.id)
+        )
+        .sort(
+          (a, b) =>
+            VISIBLE_ACTIONS.indexOf(
+              normalizeAction(a.action)
+            ) -
+            VISIBLE_ACTIONS.indexOf(
+              normalizeAction(b.action)
+            )
+        ),
     }));
   }, [visibleModules, visiblePermissions]);
+
+  /* =========================================================
+     PERMISSION STATISTICS
+  ========================================================= */
 
   const totalPermissions = visiblePermissions.length;
 
@@ -421,10 +421,6 @@ export default function RolesPage() {
 
   /* =========================================================
      ROLE DROPDOWN
-
-     The dropdown panel uses normal document flow.
-     It is NOT absolutely positioned, so it cannot be
-     clipped or hidden behind the role details section.
   ========================================================= */
 
   function toggleRoleDropdown() {
@@ -512,7 +508,7 @@ export default function RolesPage() {
     );
 
     if (existingRole) {
-      selectRole(existingRole);
+      selectRole(existingRole, permissions);
 
       setMessage(
         "This role already exists. The saved role has been selected."
@@ -595,9 +591,6 @@ export default function RolesPage() {
 
   /* =========================================================
      SAVE ROLE
-
-     Submit all selected permission IDs.
-     Hidden module permissions remain preserved.
   ========================================================= */
 
   async function saveRole() {
@@ -615,6 +608,29 @@ export default function RolesPage() {
     setMessage("");
 
     try {
+      const visiblePermissionIds = new Set(
+        visiblePermissions.map((permission) =>
+          String(permission.id)
+        )
+      );
+
+      const hiddenPermissionIds = (
+        selectedRole.permissions || []
+      )
+        .map((id) => String(id))
+        .filter(
+          (id) => !visiblePermissionIds.has(id)
+        );
+
+      const finalPermissionIds = [
+        ...new Set([
+          ...hiddenPermissionIds,
+          ...selectedPermissions.filter((id) =>
+            visiblePermissionIds.has(String(id))
+          ),
+        ]),
+      ];
+
       const response = await fetch("/api/roles", {
         method: "PATCH",
         headers: {
@@ -624,9 +640,7 @@ export default function RolesPage() {
           roleId: selectedRole.id,
           name: roleName,
           description,
-          permissions: [
-            ...new Set(selectedPermissions),
-          ].map(Number),
+          permissions: finalPermissionIds.map(Number),
         }),
       });
 
@@ -654,8 +668,6 @@ export default function RolesPage() {
 
   /* =========================================================
      DELETE ROLE
-
-     ADMIN and MANAGER are protected.
   ========================================================= */
 
   async function deleteRole() {
@@ -715,13 +727,11 @@ export default function RolesPage() {
       return "Protected full access";
     }
 
-    if (isEmployeeRole(role?.name)) {
+    if (role?.is_system || isEmployeeRole(role?.name)) {
       return "Standard role";
     }
 
-    return role?.is_system
-      ? "System role"
-      : "Custom role";
+    return "Custom role";
   }
 
   function getRoleTypeClass(role) {
@@ -729,13 +739,11 @@ export default function RolesPage() {
       return "bg-blue-50 text-blue-700";
     }
 
-    if (isEmployeeRole(role?.name)) {
+    if (role?.is_system || isEmployeeRole(role?.name)) {
       return "bg-emerald-50 text-emerald-700";
     }
 
-    return role?.is_system
-      ? "bg-slate-200 text-slate-700"
-      : "bg-emerald-50 text-emerald-700";
+    return "bg-slate-100 text-slate-700";
   }
 
   /* =========================================================
@@ -746,56 +754,16 @@ export default function RolesPage() {
     <main className="min-h-screen overflow-x-hidden bg-slate-50 px-3 py-5 text-slate-800 sm:px-6 sm:py-7 lg:px-8">
       <div className="mx-auto w-full max-w-7xl min-w-0">
 
-        {/* PAGE HEADER */}
+        {/* BACK TO DASHBOARD */}
 
-        <header className="mb-7 overflow-hidden rounded-2xl bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 shadow-lg shadow-slate-900/10">
-          <div className="px-5 py-7 sm:px-8 sm:py-8">
-            <Link
-              href="/dashboard"
-              className={primaryButton}
-            >
-              Back to Dashboard
-            </Link>
-
-            <div className="mt-7 flex min-w-0 flex-col justify-between gap-5 lg:flex-row lg:items-end">
-              <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-200">
-                  Administration
-                </p>
-
-                <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-                  Role Management
-                </h1>
-
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-                  Manage employee roles and control access
-                  to different ERP modules, features, and
-                  actions.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white">
-                  {roles.length} Roles
-                </span>
-
-                <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white">
-                  {visibleModules.length} Modules
-                </span>
-
-                <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white">
-                  {totalPermissions} Permissions
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="border-t border-white/10 bg-black/10 px-5 py-3 sm:px-8">
-            <p className="text-xs text-slate-300">
-              Administration / Role Management
-            </p>
-          </div>
-        </header>
+        <div className="mb-7">
+          <Link
+            href="/dashboard"
+            className={primaryButton}
+          >
+            Back to Dashboard
+          </Link>
+        </div>
 
         {/* NOTIFICATIONS */}
 
@@ -816,31 +784,6 @@ export default function RolesPage() {
             {error}
           </Alert>
         )}
-
-        {/* STATISTICS */}
-
-        <div className="mb-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <StatCard
-            title="Total Roles"
-            value={roles.length}
-            description="System and custom roles"
-            accent="blue"
-          />
-
-          <StatCard
-            title="ERP Modules"
-            value={visibleModules.length}
-            description="Visible configurable areas"
-            accent="emerald"
-          />
-
-          <StatCard
-            title="Available Permissions"
-            value={totalPermissions}
-            description="Access actions across visible modules"
-            accent="violet"
-          />
-        </div>
 
         {/* CREATE ROLE */}
 
@@ -899,9 +842,7 @@ export default function RolesPage() {
               <input
                 value={newRoleDescription}
                 onChange={(event) =>
-                  setNewRoleDescription(
-                    event.target.value
-                  )
+                  setNewRoleDescription(event.target.value)
                 }
                 placeholder="Describe this role's responsibilities"
                 className={inputClass}
@@ -977,8 +918,6 @@ export default function RolesPage() {
                     Role
                   </label>
 
-                  {/* SELECTOR BUTTON */}
-
                   <button
                     type="button"
                     onClick={toggleRoleDropdown}
@@ -996,10 +935,6 @@ export default function RolesPage() {
                         : "View Roles"}
                     </span>
                   </button>
-
-                  {/* ROLE LIST
-                      Normal document flow — no absolute positioning.
-                  */}
 
                   {roleDropdownOpen && (
                     <div
@@ -1028,7 +963,10 @@ export default function RolesPage() {
                               filteredRoles.length === 1
                             ) {
                               event.preventDefault();
-                              selectRole(filteredRoles[0]);
+                              selectRole(
+                                filteredRoles[0],
+                                permissions
+                              );
                             }
                           }}
                           placeholder="Type role name..."
@@ -1056,7 +994,7 @@ export default function RolesPage() {
                                 key={role.id}
                                 type="button"
                                 onClick={() =>
-                                  selectRole(role)
+                                  selectRole(role, permissions)
                                 }
                                 className={`mb-1 block w-full rounded-lg border px-3 py-3 text-left transition last:mb-0 ${
                                   isSelected
@@ -1078,19 +1016,13 @@ export default function RolesPage() {
 
                                 <div className="mt-1 flex flex-wrap items-center gap-2">
                                   <span className="text-xs text-slate-500">
-                                    {protectedRole
-                                      ? "Protected full access"
-                                      : isEmployeeRole(role.name)
-                                        ? "Standard role"
-                                        : role.is_system
-                                          ? "System role"
-                                          : "Custom role"}
+                                    {getRoleTypeLabel(role)}
                                   </span>
 
                                   <span className="text-xs text-slate-400">
                                     {protectedRole
                                       ? "Full access"
-                                      : `${(role.permissions || []).length} permissions`}
+                                      : `${getVisiblePermissionCount(role)} / ${totalPermissions} permissions`}
                                   </span>
                                 </div>
                               </button>
@@ -1102,8 +1034,6 @@ export default function RolesPage() {
                           </p>
                         )}
                       </div>
-
-                      {/* CREATE ROLE FROM SEARCH */}
 
                       {roleSearch.trim() &&
                         !matchingRoleExists && (
@@ -1292,6 +1222,10 @@ export default function RolesPage() {
                             Choose which modules and actions
                             this role can access.
                           </p>
+
+                          <p className="mt-2 text-xs font-medium text-blue-700">
+                            Available actions: View · Create · Update · Delete
+                          </p>
                         </div>
 
                         {isProtectedRole ? (
@@ -1437,11 +1371,11 @@ export default function RolesPage() {
 
                                   {module.permissions.length ===
                                     0 && (
-                                    <p className="col-span-full min-w-0 break-words py-3 text-center text-xs text-slate-400">
-                                      No permissions configured
-                                      for this module.
-                                    </p>
-                                  )}
+                                      <p className="col-span-full min-w-0 break-words py-3 text-center text-xs text-slate-400">
+                                        No permissions configured
+                                        for this module.
+                                      </p>
+                                    )}
                                 </div>
                               </div>
                             );
@@ -1502,21 +1436,6 @@ export default function RolesPage() {
             </section>
           </div>
         )}
-
-        {/* FOOTER */}
-
-        <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
-          <p className="text-xs text-slate-400">
-            Tyre ERP · Role and permission management
-          </p>
-
-          <Link
-            href="/dashboard"
-            className="inline-flex items-center justify-center rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"
-          >
-            Return to Dashboard
-          </Link>
-        </div>
       </div>
     </main>
   );

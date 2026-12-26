@@ -12,13 +12,21 @@ function validId(value) {
   return /^\d+$/.test(String(value ?? "")) && Number(value) > 0;
 }
 
+// =========================================================
+// GET PURCHASE DETAILS
+// Permission: purchases.view
+// =========================================================
+
 export async function GET(request, { params }) {
   try {
-    const access = await requirePermission("inventory", "view");
+    const access = await requirePermission("purchases", "view");
     if (access.response) return access.response;
 
     const { id } = await params;
-    if (!validId(id)) return fail("Invalid purchase ID.");
+
+    if (!validId(id)) {
+      return fail("Invalid purchase ID.");
+    }
 
     const purchaseResult = await pool.query(
       `SELECT p.*, v.company_name AS vendor_name,
@@ -42,6 +50,7 @@ export async function GET(request, { params }) {
       access.user,
       purchase.warehouse_id
     );
+
     if (warehouseAccess) return warehouseAccess;
 
     const [itemsResult, paymentsResult] = await Promise.all([
@@ -56,6 +65,7 @@ export async function GET(request, { params }) {
          ORDER BY pi.id`,
         [id]
       ),
+
       pool.query(
         `SELECT id, payment_date, amount, payment_method,
                 reference, notes, created_at
@@ -77,12 +87,20 @@ export async function GET(request, { params }) {
   }
 }
 
+// =========================================================
+// CANCEL PURCHASE
+// Permission: purchases.delete
+// =========================================================
+
 export async function PATCH(request, { params }) {
-  const access = await requirePermission("inventory", "delete");
+  const access = await requirePermission("purchases", "delete");
   if (access.response) return access.response;
 
   const { id } = await params;
-  if (!validId(id)) return fail("Invalid purchase ID.");
+
+  if (!validId(id)) {
+    return fail("Invalid purchase ID.");
+  }
 
   let conn;
 
@@ -147,13 +165,61 @@ export async function PATCH(request, { params }) {
       [id]
     );
 
+    if (!itemsResult.rows.length) {
+      throw new Error("Purchase has no items to reverse.");
+    }
+
     for (const item of itemsResult.rows) {
       const quantity = Number(item.quantity);
+
+      // -----------------------------------------------------
+      // LOCK AND VALIDATE FIFO LAYER
+      // -----------------------------------------------------
+
+      const layerResult = await conn.query(
+        `SELECT *
+         FROM inventory_cost_layers
+         WHERE source_type = 'PURCHASE'
+           AND source_id = ?
+         FOR UPDATE`,
+        [item.id]
+      );
+
+      if (!layerResult.rows.length) {
+        throw new Error(
+          `Cannot cancel purchase: FIFO layer is missing for purchase item ${item.id}.`
+        );
+      }
+
+      const layer = layerResult.rows[0];
+
+      if (
+        Number(layer.product_id) !== Number(item.product_id) ||
+        Number(layer.warehouse_id) !== Number(item.warehouse_id) ||
+        Number(layer.original_quantity) !== quantity
+      ) {
+        throw new Error(
+          `FIFO layer does not match purchase item ${item.id}.`
+        );
+      }
+
+      const remaining = Number(layer.remaining_quantity);
+
+      if (remaining !== quantity) {
+        throw new Error(
+          `Cannot cancel purchase. Product ${item.product_id} has already consumed ${quantity - remaining} units from this FIFO layer. Process the related sale or transfer reversal first.`
+        );
+      }
+
+      // -----------------------------------------------------
+      // LOCK STOCK
+      // -----------------------------------------------------
 
       const stockResult = await conn.query(
         `SELECT id, quantity_on_hand, quantity_reserved
          FROM inventory_stock
-         WHERE product_id = ? AND warehouse_id = ?
+         WHERE product_id = ?
+           AND warehouse_id = ?
          FOR UPDATE`,
         [item.product_id, item.warehouse_id]
       );
@@ -163,6 +229,7 @@ export async function PATCH(request, { params }) {
       }
 
       const stock = stockResult.rows[0];
+
       const before = Number(stock.quantity_on_hand);
       const reserved = Number(stock.quantity_reserved);
       const after = before - quantity;
@@ -173,49 +240,83 @@ export async function PATCH(request, { params }) {
         );
       }
 
+      // -----------------------------------------------------
+      // LOCK BIN STOCK
+      // -----------------------------------------------------
+
       const binResult = await conn.query(
         `SELECT id, quantity
          FROM inventory_bin_stock
-         WHERE product_id = ? AND warehouse_id = ? AND bin_id = ?
+         WHERE product_id = ?
+           AND warehouse_id = ?
+           AND bin_id = ?
          FOR UPDATE`,
         [item.product_id, item.warehouse_id, item.bin_id]
       );
 
-      if (!binResult.rows.length || Number(binResult.rows[0].quantity) < quantity) {
+      if (
+        !binResult.rows.length ||
+        Number(binResult.rows[0].quantity) < quantity
+      ) {
         throw new Error(
-          `Cannot cancel: the original bin no longer contains enough stock for product ${item.product_id}.`
+          `Cannot cancel: original bin does not contain enough stock for product ${item.product_id}.`
         );
       }
 
       const binStock = binResult.rows[0];
       const binAfter = Number(binStock.quantity) - quantity;
 
+      // -----------------------------------------------------
+      // REVERSE STOCK
+      // -----------------------------------------------------
+
       await conn.query(
         `UPDATE inventory_stock
-         SET quantity_on_hand = ?, updated_at = CURRENT_TIMESTAMP(3)
+         SET quantity_on_hand = ?,
+             updated_at = CURRENT_TIMESTAMP(3)
          WHERE id = ?`,
         [after, stock.id]
       );
 
       if (binAfter === 0) {
         await conn.query(
-          `DELETE FROM inventory_bin_stock WHERE id = ?`,
+          `DELETE FROM inventory_bin_stock
+           WHERE id = ?`,
           [binStock.id]
         );
       } else {
         await conn.query(
           `UPDATE inventory_bin_stock
-           SET quantity = ?, updated_at = CURRENT_TIMESTAMP(3)
+           SET quantity = ?,
+               updated_at = CURRENT_TIMESTAMP(3)
            WHERE id = ?`,
           [binAfter, binStock.id]
         );
       }
 
+      // -----------------------------------------------------
+      // REVERSE FIFO LAYER
+      // -----------------------------------------------------
+
+      await conn.query(
+        `UPDATE inventory_cost_layers
+         SET remaining_quantity = 0
+         WHERE id = ?
+           AND remaining_quantity = original_quantity`,
+        [layer.id]
+      );
+
+      // -----------------------------------------------------
+      // RECORD STOCK MOVEMENT
+      // -----------------------------------------------------
+
       const movement = await conn.query(
         `INSERT INTO inventory_stock_movements
-          (product_id, warehouse_id, movement_type,
-           quantity_change, quantity_before, quantity_after,
-           reference, notes, created_by, request_key)
+          (
+            product_id, warehouse_id, movement_type,
+            quantity_change, quantity_before, quantity_after,
+            reference, notes, created_by, request_key
+          )
          VALUES (?, ?, 'ISSUE', ?, ?, ?, ?, ?, ?, ?)`,
         [
           item.product_id,
@@ -238,6 +339,10 @@ export async function PATCH(request, { params }) {
       );
     }
 
+    // -------------------------------------------------------
+    // CANCEL PURCHASE
+    // -------------------------------------------------------
+
     await conn.query(
       `UPDATE inventory_purchases
        SET status = 'CANCELLED',
@@ -257,6 +362,7 @@ export async function PATCH(request, { params }) {
         JSON.stringify({
           invoiceNumber: purchase.invoice_number,
           stockReversed: true,
+          fifoLayersReversed: itemsResult.rows.length,
         }),
       ]
     );
@@ -265,7 +371,9 @@ export async function PATCH(request, { params }) {
 
     return NextResponse.json({
       success: true,
-      message: "Purchase cancelled and stock reversed successfully.",
+      message:
+        "Purchase cancelled, stock reversed, and FIFO layers closed successfully.",
+      fifoLayersReversed: itemsResult.rows.length,
     });
   } catch (error) {
     if (conn) {
@@ -275,6 +383,7 @@ export async function PATCH(request, { params }) {
     }
 
     console.error("PURCHASE CANCEL:", error);
+
     return fail(error.message || "Unable to cancel purchase.", 400);
   } finally {
     conn?.release();

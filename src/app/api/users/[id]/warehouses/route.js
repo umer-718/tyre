@@ -1,19 +1,50 @@
+
 import { NextResponse } from "next/server";
 import pool from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 
+function errorResponse(message, status = 400) {
+  return NextResponse.json(
+    { success: false, message },
+    { status }
+  );
+}
+
+function validUserId(value) {
+  return /^\d+$/.test(String(value)) &&
+    Number(value) > 0 &&
+    Number.isSafeInteger(Number(value));
+}
+
+function normalizeRole(value) {
+  return String(value ?? "").trim().toUpperCase();
+}
+
+/*
+|--------------------------------------------------------------------------
+| ADMIN authorization for warehouse assignment updates
+|--------------------------------------------------------------------------
+*/
+
 async function authorizeAdmin(action) {
-  const access = await requirePermission("users", action);
+  const access = await requirePermission(
+    "users",
+    action
+  );
 
   if (access.response) {
     return { response: access.response };
   }
 
-  if (access.user.role !== "ADMIN") {
+  if (
+    normalizeRole(access.user?.role ?? access.user?.role_name) !==
+    "ADMIN"
+  ) {
     return {
-      response: NextResponse.json(
-        { success: false, message: "Administrator access required." },
-        { status: 403 }
+      response: errorResponse(
+        "Administrator access required.",
+        403
       ),
     };
   }
@@ -21,80 +52,127 @@ async function authorizeAdmin(action) {
   return { user: access.user };
 }
 
+/*
+|--------------------------------------------------------------------------
+| GET - View user warehouse assignments
+|--------------------------------------------------------------------------
+*/
+
 export async function GET(request, { params }) {
   try {
-    const access = await authorizeAdmin("view");
-    if (access.response) return access.response;
+    const currentUser = await getCurrentUser();
 
-    const { id } = await params;
-
-    if (!/^\d+$/.test(String(id))) {
-      return NextResponse.json(
-        { success: false, message: "Invalid user ID." },
-        { status: 400 }
+    if (!currentUser) {
+      return errorResponse(
+        "Authentication required.",
+        401
       );
     }
 
+    const { id } = await params;
+
+    if (!validUserId(id)) {
+      return errorResponse(
+        "Invalid user ID."
+      );
+    }
+
+    const userId = Number(id);
+
     const userResult = await pool.query(
-      `SELECT u.id, u.full_name, u.email, u.status, r.name AS role
+      `SELECT
+         u.id,
+         u.full_name,
+         u.email,
+         u.status,
+         r.name AS role
+
        FROM users u
-       JOIN roles r ON r.id = u.role_id
-       WHERE u.id = $1`,
-      [id]
+
+       INNER JOIN roles r
+         ON r.id = u.role_id
+
+       WHERE u.id = ?`,
+      [userId]
     );
 
-    if (userResult.rowCount === 0) {
-      return NextResponse.json(
-        { success: false, message: "User not found." },
-        { status: 404 }
+    if (!userResult.rowCount) {
+      return errorResponse(
+        "User not found.",
+        404
       );
     }
 
     const result = await pool.query(
-      `SELECT w.id, w.name, w.code, w.is_active,
-              (uwa.user_id IS NOT NULL) AS assigned
+      `SELECT
+         w.id,
+         w.name,
+         w.code,
+         w.is_active,
+
+         CASE
+           WHEN uwa.user_id IS NOT NULL THEN 1
+           ELSE 0
+         END AS assigned
+
        FROM warehouses w
+
        LEFT JOIN user_warehouse_access uwa
-         ON uwa.warehouse_id = w.id AND uwa.user_id = $1
+         ON uwa.warehouse_id = w.id
+        AND uwa.user_id = ?
+
        ORDER BY w.name`,
-      [id]
+      [userId]
     );
 
     return NextResponse.json({
       success: true,
       user: userResult.rows[0],
-      warehouses: result.rows,
+      warehouses: result.rows || [],
     });
   } catch (error) {
-    console.error("User warehouse GET error:", error);
-    return NextResponse.json(
-      { success: false, message: "Unable to load user warehouse access." },
-      { status: 500 }
+    console.error(
+      "User warehouse GET error:",
+      error
+    );
+
+    return errorResponse(
+      "Unable to load user warehouse access.",
+      500
     );
   }
 }
 
+/*
+|--------------------------------------------------------------------------
+| PUT - Update user warehouse assignments
+|--------------------------------------------------------------------------
+*/
+
 export async function PUT(request, { params }) {
   const access = await authorizeAdmin("update");
-  if (access.response) return access.response;
+
+  if (access.response) {
+    return access.response;
+  }
 
   const { id } = await params;
 
-  if (!/^\d+$/.test(String(id))) {
-    return NextResponse.json(
-      { success: false, message: "Invalid user ID." },
-      { status: 400 }
+  if (!validUserId(id)) {
+    return errorResponse(
+      "Invalid user ID."
     );
   }
+
+  const userId = Number(id);
 
   let body;
 
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
-      { success: false, message: "Invalid request body." },
-      { status: 400 }
+    return errorResponse(
+      "Invalid request body."
     );
   }
 
@@ -103,113 +181,162 @@ export async function PUT(request, { params }) {
   if (
     !Array.isArray(warehouseIds) ||
     warehouseIds.some(
-      (value) => !/^\d+$/.test(String(value))
+      (value) =>
+        !/^\d+$/.test(String(value)) ||
+        !Number.isSafeInteger(Number(value)) ||
+        Number(value) <= 0
     )
   ) {
-    return NextResponse.json(
-      {
-        success: false,
-        message: "warehouseIds must be an array of valid warehouse IDs.",
-      },
-      { status: 400 }
+    return errorResponse(
+      "warehouseIds must be an array of valid warehouse IDs."
     );
   }
 
-  const ids = [...new Set(warehouseIds.map(String))];
+  const ids = [
+    ...new Set(warehouseIds.map(Number)),
+  ];
+
   let client;
   let transactionStarted = false;
 
   try {
     client = await pool.connect();
+
     await client.query("BEGIN");
     transactionStarted = true;
 
     const userResult = await client.query(
-      `SELECT u.id, r.name AS role
+      `SELECT
+         u.id,
+         r.name AS role
+
        FROM users u
-       JOIN roles r ON r.id = u.role_id
-       WHERE u.id = $1
-       FOR UPDATE OF u`,
-      [id]
+
+       INNER JOIN roles r
+         ON r.id = u.role_id
+
+       WHERE u.id = ?
+
+       FOR UPDATE`,
+      [userId]
     );
 
-    if (userResult.rowCount === 0) {
+    if (!userResult.rowCount) {
       await client.query("ROLLBACK");
       transactionStarted = false;
 
-      return NextResponse.json(
-        { success: false, message: "User not found." },
-        { status: 404 }
+      return errorResponse(
+        "User not found.",
+        404
       );
     }
 
-    if (userResult.rows[0].role === "ADMIN") {
+    const targetRole = normalizeRole(
+      userResult.rows[0].role
+    );
+
+    if (targetRole === "ADMIN") {
       await client.query("ROLLBACK");
       transactionStarted = false;
 
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Admin accounts automatically have access to all warehouses.",
-        },
-        { status: 400 }
+      return errorResponse(
+        "Admin accounts automatically have access to all warehouses.",
+        400
       );
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Validate selected warehouses
+    |--------------------------------------------------------------------------
+    */
 
     if (ids.length > 0) {
-      const warehousePlaceholders = ids.map(() => "?").join(", ");
+      const warehousePlaceholders = ids
+        .map(() => "?")
+        .join(", ");
 
       const valid = await client.query(
         `SELECT id
          FROM warehouses
          WHERE id IN (${warehousePlaceholders})
-           AND is_active = TRUE`,
+           AND is_active = 1`,
         ids
       );
 
-      if (valid.rowCount !== ids.length) {
+      if (
+        Number(valid.rowCount) !== ids.length
+      ) {
         await client.query("ROLLBACK");
         transactionStarted = false;
 
-        return NextResponse.json(
-          {
-            success: false,
-            message: "One or more warehouses do not exist or are inactive.",
-          },
-          { status: 400 }
+        return errorResponse(
+          "One or more warehouses do not exist or are inactive."
         );
       }
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Replace warehouse assignments
+    |--------------------------------------------------------------------------
+    */
+
     await client.query(
-      "DELETE FROM user_warehouse_access WHERE user_id = $1",
-      [id]
+      `DELETE FROM user_warehouse_access
+       WHERE user_id = ?`,
+      [userId]
     );
 
     if (ids.length > 0) {
-      const warehouseInsertPlaceholders = ids
+      const insertPlaceholders = ids
         .map(() => "(?, ?)")
         .join(", ");
 
-      const warehouseValues = ids.flatMap(
-        (warehouseId) => [id, warehouseId]
+      const insertValues = ids.flatMap(
+        (warehouseId) => [
+          userId,
+          warehouseId,
+        ]
       );
 
       await client.query(
-        `INSERT INTO user_warehouse_access (user_id, warehouse_id)
-         VALUES ${warehouseInsertPlaceholders}`,
-        warehouseValues
+        `INSERT INTO user_warehouse_access (
+           user_id,
+           warehouse_id
+         )
+         VALUES ${insertPlaceholders}`,
+        insertValues
       );
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Audit log
+    |--------------------------------------------------------------------------
+    */
+
     await client.query(
-      `INSERT INTO audit_logs
-       (user_id, action, entity_type, entity_id, details)
-       VALUES ($1, 'USER_WAREHOUSES_UPDATED', 'user', $2, $3)`,
+      `INSERT INTO audit_logs (
+         user_id,
+         action,
+         entity_type,
+         entity_id,
+         details
+       )
+       VALUES (
+         ?,
+         'USER_WAREHOUSES_UPDATED',
+         'user',
+         ?,
+         ?
+       )`,
       [
         access.user.id,
-        id,
-        JSON.stringify({ warehouseIds: ids }),
+        String(userId),
+        JSON.stringify({
+          warehouseIds: ids,
+        }),
       ]
     );
 
@@ -218,7 +345,8 @@ export async function PUT(request, { params }) {
 
     return NextResponse.json({
       success: true,
-      message: "User warehouse access updated successfully.",
+      message:
+        "User warehouse access updated successfully.",
       warehouseIds: ids,
     });
   } catch (error) {
@@ -226,11 +354,14 @@ export async function PUT(request, { params }) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
-    console.error("User warehouse PUT error:", error);
+    console.error(
+      "User warehouse PUT error:",
+      error
+    );
 
-    return NextResponse.json(
-      { success: false, message: "Unable to update warehouse assignments." },
-      { status: 500 }
+    return errorResponse(
+      "Unable to update warehouse assignments.",
+      500
     );
   } finally {
     client?.release();

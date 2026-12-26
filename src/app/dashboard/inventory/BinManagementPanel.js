@@ -2,9 +2,26 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-const emptyWarehouse = { name: "", code: "", address: "" };
-const emptyRack = { code: "", name: "" };
-const emptyBin = { code: "", name: "", rackId: "" };
+/* =========================================================
+   CONSTANTS
+========================================================= */
+
+const emptyWarehouse = {
+  name: "",
+  code: "",
+  address: "",
+};
+
+const emptyRack = {
+  code: "",
+  name: "",
+};
+
+const emptyBin = {
+  code: "",
+  name: "",
+  rackId: "",
+};
 
 const inputClass =
   "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
@@ -15,9 +32,61 @@ const primaryButton =
 const secondaryButton =
   "inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
 
-/* -------------------------------------------------------
+const smallButton =
+  "inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50";
+
+/* =========================================================
+   HELPERS
+========================================================= */
+
+function isActive(value) {
+  return value !== false && value !== 0 && value !== "0" && value !== null;
+}
+
+function getProductLocations(product) {
+  try {
+    if (Array.isArray(product?.bin_locations)) {
+      return product.bin_locations;
+    }
+
+    if (typeof product?.bin_locations === "string") {
+      const parsed = JSON.parse(product.bin_locations || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch {
+    return [];
+  }
+
+  return [];
+}
+
+function formatNumber(value) {
+  return Number(value || 0).toLocaleString("en-US", {
+    maximumFractionDigits: 3,
+  });
+}
+
+async function readResponse(response) {
+  let data;
+
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("The server returned an invalid response.");
+  }
+
+  if (!response.ok || !data?.success) {
+    throw new Error(
+      data?.message || "The operation could not be completed."
+    );
+  }
+
+  return data;
+}
+
+/* =========================================================
    SEARCHABLE DROPDOWN
-------------------------------------------------------- */
+========================================================= */
 
 function SearchableDropdown({
   label,
@@ -30,19 +99,26 @@ function SearchableDropdown({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
+
   const dropdownRef = useRef(null);
+  const searchRef = useRef(null);
 
   const selectedOption = options.find(
     (option) => String(option.value) === String(value)
   );
 
-  const filteredOptions = options.filter((option) =>
-    String(option.label || "")
-      .toLowerCase()
-      .includes(search.trim().toLowerCase())
-  );
+  const filteredOptions = useMemo(() => {
+    const query = search.trim().toLowerCase();
 
-  // Close dropdown when clicking or tapping anywhere outside it.
+    if (!query) return options;
+
+    return options.filter((option) =>
+      String(option.label || "")
+        .toLowerCase()
+        .includes(query)
+    );
+  }, [options, search]);
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -74,18 +150,17 @@ function SearchableDropdown({
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (isOpen) {
+      searchRef.current?.focus();
+    }
+  }, [isOpen]);
+
   function selectOption(option) {
     if (option.disabled) return;
 
     onChange(option.value);
     setIsOpen(false);
-    setSearch("");
-  }
-
-  function toggleDropdown() {
-    if (disabled) return;
-
-    setIsOpen((current) => !current);
     setSearch("");
   }
 
@@ -97,10 +172,11 @@ function SearchableDropdown({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-label={label || placeholder}
-        onClick={toggleDropdown}
-        className={`${inputClass} flex min-h-[46px] items-center justify-between gap-3 text-left ${
-          disabled ? "opacity-60" : ""
-        }`}
+        onClick={() => {
+          setIsOpen((current) => !current);
+          setSearch("");
+        }}
+        className={`${inputClass} flex min-h-[46px] items-center justify-between gap-3 text-left`}
       >
         <span
           className={`min-w-0 flex-1 truncate ${
@@ -110,27 +186,24 @@ function SearchableDropdown({
           {selectedOption?.label || placeholder}
         </span>
 
-        <span className="shrink-0 text-xs text-slate-500">
+        <span className="shrink-0 text-xs font-semibold text-slate-500">
           {isOpen ? "Close" : "Select"}
         </span>
       </button>
 
       {isOpen && !disabled && (
-        <div className="absolute left-0 top-full z-30 mt-2 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="absolute left-0 top-full z-40 mt-2 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
           <div className="border-b border-slate-100 p-2">
             <input
+              ref={searchRef}
               type="search"
-              autoFocus
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  setIsOpen(false);
-                  setSearch("");
-                }
-
-                if (event.key === "Enter" && filteredOptions.length === 1) {
+                if (
+                  event.key === "Enter" &&
+                  filteredOptions.length === 1
+                ) {
                   event.preventDefault();
                   selectOption(filteredOptions[0]);
                 }
@@ -181,7 +254,7 @@ function SearchableDropdown({
 
           <div className="border-t border-slate-100 bg-slate-50 px-3 py-2">
             <p className="text-xs text-slate-500">
-              {filteredOptions.length} of {options.length} options
+              Showing {filteredOptions.length} of {options.length} options
             </p>
           </div>
         </div>
@@ -189,24 +262,10 @@ function SearchableDropdown({
     </div>
   );
 }
-/* -------------------------------------------------------
-   HELPERS
-------------------------------------------------------- */
 
-function getProductLocations(product) {
-  try {
-    if (Array.isArray(product?.bin_locations)) {
-      return product.bin_locations;
-    }
-
-    if (typeof product?.bin_locations === "string") {
-      const parsed = JSON.parse(product.bin_locations || "[]");
-      return Array.isArray(parsed) ? parsed : [];
-    }
-  } catch {}
-
-  return [];
-}
+/* =========================================================
+   REUSABLE UI
+========================================================= */
 
 function SectionHeader({ title, description, action }) {
   return (
@@ -215,40 +274,46 @@ function SectionHeader({ title, description, action }) {
         <h3 className="text-lg font-bold tracking-tight text-slate-900">
           {title}
         </h3>
+
         {description && (
           <p className="mt-1 text-sm leading-6 text-slate-500">
             {description}
           </p>
         )}
       </div>
+
       {action}
     </div>
   );
 }
 
 function StatusBadge({ active }) {
+  const enabled = isActive(active);
+
   return (
     <span
       className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
-        active
+        enabled
           ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100"
           : "bg-slate-100 text-slate-500 ring-1 ring-slate-200"
       }`}
     >
-      {active ? "Active" : "Inactive"}
+      {enabled ? "Active" : "Inactive"}
     </span>
   );
 }
 
 function SummaryCard({ label, value, description }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:shadow-md">
       <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
         {label}
       </p>
-      <p className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+
+      <p className="mt-3 text-3xl font-bold tracking-tight text-slate-900">
         {value}
       </p>
+
       <p className="mt-1 text-xs text-slate-500">{description}</p>
     </div>
   );
@@ -256,20 +321,27 @@ function SummaryCard({ label, value, description }) {
 
 function Field({ label, hint, children }) {
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <label className="block text-sm font-semibold text-slate-700">
         {label}
       </label>
+
       {children}
-      {hint && <p className="text-xs leading-5 text-slate-500">{hint}</p>}
+
+      {hint && (
+        <p className="text-xs leading-5 text-slate-500">{hint}</p>
+      )}
     </div>
   );
 }
 
 function EmptyState({ title, description }) {
   return (
-    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center">
-      <p className="text-sm font-semibold text-slate-700">{title}</p>
+    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-9 text-center">
+      <p className="text-sm font-semibold text-slate-700">
+        {title}
+      </p>
+
       <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
         {description}
       </p>
@@ -277,9 +349,44 @@ function EmptyState({ title, description }) {
   );
 }
 
-/* -------------------------------------------------------
+function FormActions({
+  saving,
+  editing,
+  editLabel,
+  createLabel,
+  onCancel,
+}) {
+  return (
+    <div className="mt-5 flex flex-wrap gap-2">
+      <button
+        type="submit"
+        disabled={saving}
+        className={primaryButton}
+      >
+        {saving
+          ? "Saving..."
+          : editing
+            ? editLabel
+            : createLabel}
+      </button>
+
+      {editing && (
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onCancel}
+          className={secondaryButton}
+        >
+          Cancel
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* =========================================================
    BIN MANAGEMENT PANEL
-------------------------------------------------------- */
+========================================================= */
 
 export default function BinManagementPanel({
   product: initialProduct,
@@ -307,25 +414,47 @@ export default function BinManagementPanel({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
 
   const selectedProduct = initialProduct || null;
+
+  /* =====================================================
+     PERMISSIONS
+  ===================================================== */
 
   const hasPermission = useCallback(
     (module, action) =>
       permissions.some(
         (item) =>
-          item.module_key === module && item.action === action
+          item.module_key === module &&
+          item.action === action
       ),
     [permissions]
   );
 
-  const canViewWarehouse = hasPermission("warehouses", "view");
-  const canCreateWarehouse = hasPermission("warehouses", "create");
-  const canUpdateWarehouse = hasPermission("warehouses", "update");
-  const canReceive = hasPermission("inventory", "create");
+  const canViewInventory = hasPermission("inventory", "view");
+  const canCreateInventory = hasPermission("inventory", "create");
+  const canUpdateInventory = hasPermission("inventory", "update");
+
+  const canViewWarehouse =
+    canViewInventory && hasPermission("warehouses", "view");
+
+  const canCreateWarehouse =
+    canCreateInventory && hasPermission("warehouses", "create");
+
+  const canCreateLocations =
+    canCreateInventory && hasPermission("warehouses", "create");
+
+  const canUpdateWarehouse = canUpdateInventory;
+
+  const canReceive = canCreateInventory;
+
+  /* =====================================================
+     DERIVED DATA
+  ===================================================== */
 
   const activeWarehouses = useMemo(
-    () => warehouses.filter((warehouse) => Boolean(warehouse.is_active)),
+    () => warehouses.filter((warehouse) => isActive(warehouse.is_active)),
     [warehouses]
   );
 
@@ -338,17 +467,45 @@ export default function BinManagementPanel({
     [warehouses, selectedWarehouse]
   );
 
+  const activeRackCount = useMemo(
+    () => racks.filter((rack) => isActive(rack.is_active)).length,
+    [racks]
+  );
+
+  const totalBinCount = useMemo(
+    () =>
+      racks.reduce(
+        (total, rack) => total + (rack.bins || []).length,
+        0
+      ),
+    [racks]
+  );
+
+  const activeBinCount = useMemo(
+    () =>
+      racks.reduce(
+        (total, rack) =>
+          total +
+          (rack.bins || []).filter((bin) => isActive(bin.is_active))
+            .length,
+        0
+      ),
+    [racks]
+  );
+
   const availableBins = useMemo(
     () =>
       racks
-        .filter((rack) => Boolean(rack.is_active))
+        .filter((rack) => isActive(rack.is_active))
         .flatMap((rack) =>
           (rack.bins || [])
-            .filter((bin) => Boolean(bin.is_active))
+            .filter((bin) => isActive(bin.is_active))
             .map((bin) => ({
               id: String(bin.id),
               rackId: String(rack.id),
-              label: `${rack.code} - ${rack.name} / ${bin.code} - ${bin.name || "Unnamed bin"}`,
+              label: `${rack.code} - ${rack.name} / ${bin.code} - ${
+                bin.name || "Unnamed bin"
+              }`,
             }))
         ),
     [racks]
@@ -359,30 +516,14 @@ export default function BinManagementPanel({
     [selectedProduct]
   );
 
-  const activeRackCount = useMemo(
-    () => racks.filter((rack) => Boolean(rack.is_active)).length,
-    [racks]
-  );
-
-  const activeBinCount = useMemo(
-    () =>
-      racks.reduce(
-        (total, rack) =>
-          total +
-          (rack.bins || []).filter((bin) => Boolean(bin.is_active)).length,
-        0
-      ),
-    [racks]
-  );
-
   const warehouseOptions = useMemo(
     () =>
       warehouses.map((warehouse) => ({
         value: String(warehouse.id),
         label: `${warehouse.name} (${warehouse.code})${
-          warehouse.is_active ? "" : " - Inactive"
+          isActive(warehouse.is_active) ? "" : " - Inactive"
         }`,
-        disabled: !warehouse.is_active,
+        disabled: !isActive(warehouse.is_active),
       })),
     [warehouses]
   );
@@ -399,7 +540,7 @@ export default function BinManagementPanel({
   const activeRackOptions = useMemo(
     () =>
       racks
-        .filter((rack) => Boolean(rack.is_active))
+        .filter((rack) => isActive(rack.is_active))
         .map((rack) => ({
           value: String(rack.id),
           label: `${rack.code} - ${rack.name}`,
@@ -416,41 +557,55 @@ export default function BinManagementPanel({
     [availableBins]
   );
 
+  /* =====================================================
+     API HELPERS
+  ===================================================== */
+
+  const runRequest = useCallback(async (url, method, body) => {
+    const response = await fetch(url, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+    return readResponse(response);
+  }, []);
+
   const loadWarehouses = useCallback(async () => {
     if (!canViewWarehouse) {
       setWarehouses([]);
       setSelectedWarehouse("");
-      return;
+      return [];
     }
 
     const response = await fetch("/api/warehouses", {
       cache: "no-store",
     });
 
-    const data = await response.json();
+    const data = await readResponse(response);
+    const rows = Array.isArray(data.warehouses) ? data.warehouses : [];
 
-    if (!response.ok || !data.success) {
-      throw new Error(data.message || "Unable to load warehouses.");
-    }
-
-    const rows = data.warehouses || [];
     setWarehouses(rows);
 
     setSelectedWarehouse((current) => {
-      if (
-        current &&
-        rows.some(
-          (item) =>
-            String(item.id) === String(current) &&
-            Boolean(item.is_active)
-        )
-      ) {
-        return current;
-      }
+      const currentWarehouse = rows.find(
+        (item) =>
+          String(item.id) === String(current) &&
+          isActive(item.is_active)
+      );
 
-      const active = rows.find((item) => item.is_active);
-      return active ? String(active.id) : "";
+      if (currentWarehouse) return String(currentWarehouse.id);
+
+      const firstActive = rows.find((item) =>
+        isActive(item.is_active)
+      );
+
+      return firstActive ? String(firstActive.id) : "";
     });
+
+    return rows;
   }, [canViewWarehouse]);
 
   const loadLocations = useCallback(
@@ -458,27 +613,62 @@ export default function BinManagementPanel({
       if (!canViewWarehouse || !warehouseId) {
         setRacks([]);
         setBinId("");
-        return;
+        return [];
       }
 
       const response = await fetch(
-        `/api/warehouse-locations?warehouseId=${encodeURIComponent(warehouseId)}`,
+        `/api/warehouse-locations?warehouseId=${encodeURIComponent(
+          warehouseId
+        )}`,
         { cache: "no-store" }
       );
 
-      const data = await response.json();
+      const data = await readResponse(response);
+      const rows = Array.isArray(data.racks) ? data.racks : [];
 
-      if (!response.ok || !data.success) {
-        throw new Error(
-          data.message || "Unable to load racks and bins."
-        );
-      }
-
-      setRacks(data.racks || []);
+      setRacks(rows);
       setBinId("");
+
+      return rows;
     },
     [canViewWarehouse]
   );
+
+  const refreshAll = useCallback(async () => {
+    setRefreshing(true);
+
+    try {
+      const rows = await loadWarehouses();
+
+      const warehouseStillExists = rows.some(
+        (item) =>
+          String(item.id) === String(selectedWarehouse) &&
+          isActive(item.is_active)
+      );
+
+      const targetWarehouse = warehouseStillExists
+        ? selectedWarehouse
+        : String(
+            rows.find((item) => isActive(item.is_active))?.id || ""
+          );
+
+      if (targetWarehouse) {
+        await loadLocations(targetWarehouse);
+      } else {
+        setRacks([]);
+      }
+
+      if (onChange) {
+        await onChange();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadWarehouses, loadLocations, selectedWarehouse, onChange]);
+
+  /* =====================================================
+     INITIAL LOAD
+  ===================================================== */
 
   useEffect(() => {
     let cancelled = false;
@@ -500,23 +690,25 @@ export default function BinManagementPanel({
           cache: "no-store",
         });
 
-        const data = await response.json();
-
-        if (!response.ok || !data.success) {
-          throw new Error(
-            data.message || "Unable to load warehouses."
-          );
-        }
+        const data = await readResponse(response);
 
         if (cancelled) return;
 
-        const rows = data.warehouses || [];
+        const rows = Array.isArray(data.warehouses)
+          ? data.warehouses
+          : [];
+
         setWarehouses(rows);
 
-        const active = rows.find((item) => item.is_active);
+        const active = rows.find((item) =>
+          isActive(item.is_active)
+        );
+
         setSelectedWarehouse(active ? String(active.id) : "");
       } catch (err) {
-        if (!cancelled) setError(err.message);
+        if (!cancelled) {
+          setError(err.message || "Unable to load warehouses.");
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -541,24 +733,25 @@ export default function BinManagementPanel({
 
       try {
         const response = await fetch(
-          `/api/warehouse-locations?warehouseId=${encodeURIComponent(selectedWarehouse)}`,
+          `/api/warehouse-locations?warehouseId=${encodeURIComponent(
+            selectedWarehouse
+          )}`,
           { cache: "no-store" }
         );
 
-        const data = await response.json();
-
-        if (!response.ok || !data.success) {
-          throw new Error(
-            data.message || "Unable to load warehouse locations."
-          );
-        }
+        const data = await readResponse(response);
 
         if (!cancelled) {
-          setRacks(data.racks || []);
+          setRacks(
+            Array.isArray(data.racks) ? data.racks : []
+          );
           setBinId("");
         }
       } catch (err) {
-        if (!cancelled) setError(err.message);
+        if (!cancelled) {
+          setRacks([]);
+          setError(err.message || "Unable to load warehouse locations.");
+        }
       }
     }
 
@@ -569,37 +762,9 @@ export default function BinManagementPanel({
     };
   }, [selectedWarehouse, canViewWarehouse]);
 
-  async function runRequest(url, method, body) {
-    const response = await fetch(url, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(
-        data.message || "The operation could not be completed."
-      );
-    }
-
-    return data;
-  }
-
-  async function refreshAll() {
-    await loadWarehouses();
-
-    if (selectedWarehouse) {
-      await loadLocations(selectedWarehouse);
-    }
-
-    if (onChange) {
-      await onChange();
-    }
-  }
+  /* =====================================================
+     FORM RESET
+  ===================================================== */
 
   function resetWarehouseForm() {
     setWarehouseForm(emptyWarehouse);
@@ -616,19 +781,201 @@ export default function BinManagementPanel({
     setEditingBin(null);
   }
 
+  function clearNotices() {
+    setError("");
+    setMessage("");
+  }
+
+  /* =====================================================
+     EDIT HANDLERS
+  ===================================================== */
+
+  function editWarehouse(warehouse) {
+    clearNotices();
+
+    setEditingWarehouse(warehouse.id);
+
+    setWarehouseForm({
+      name: warehouse.name || "",
+      code: warehouse.code || "",
+      address: warehouse.address || "",
+    });
+
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
+  }
+
+  function startEditRack(rack) {
+    clearNotices();
+
+    setEditingRack(rack.id);
+
+    setRackForm({
+      code: rack.code || "",
+      name: rack.name || "",
+    });
+  }
+
+  function startEditBin(bin) {
+    clearNotices();
+
+    setEditingBin(bin.id);
+
+    setBinForm({
+      code: bin.code || "",
+      name: bin.name || "",
+      rackId: "",
+    });
+  }
+
+  /* =====================================================
+     ACTIVE / INACTIVE HANDLERS
+  ===================================================== */
+
+  async function toggleWarehouse(warehouse) {
+    if (!canUpdateWarehouse || saving) return;
+
+    const nextStatus = !isActive(warehouse.is_active);
+
+    const confirmed = window.confirm(
+      `${nextStatus ? "Activate" : "Deactivate"} warehouse "${warehouse.name}"?`
+    );
+
+    if (!confirmed) return;
+
+    setSaving(true);
+    clearNotices();
+
+    try {
+      const data = await runRequest(
+        `/api/warehouses/${warehouse.id}`,
+        "PATCH",
+        {
+          is_active: nextStatus ? 1 : 0,
+        }
+      );
+
+      setMessage(
+        data.message ||
+          `Warehouse ${nextStatus ? "activated" : "deactivated"} successfully.`
+      );
+
+      if (String(selectedWarehouse) === String(warehouse.id) && !nextStatus) {
+        setSelectedWarehouse("");
+        setRacks([]);
+      }
+
+      await loadWarehouses();
+
+      if (nextStatus && !selectedWarehouse) {
+        setSelectedWarehouse(String(warehouse.id));
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleRack(rack) {
+    if (!canUpdateWarehouse || saving) return;
+
+    const nextStatus = !isActive(rack.is_active);
+
+    const confirmed = window.confirm(
+      `${nextStatus ? "Activate" : "Deactivate"} rack "${rack.code}"?`
+    );
+
+    if (!confirmed) return;
+
+    setSaving(true);
+    clearNotices();
+
+    try {
+      const data = await runRequest(
+        `/api/warehouse-locations/racks/${rack.id}`,
+        "PATCH",
+        {
+          is_active: nextStatus ? 1 : 0,
+        }
+      );
+
+      setMessage(
+        data.message ||
+          `Rack ${nextStatus ? "activated" : "deactivated"} successfully.`
+      );
+
+      await loadLocations(selectedWarehouse);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleBin(bin) {
+    if (!canUpdateWarehouse || saving) return;
+
+    const nextStatus = !isActive(bin.is_active);
+
+    const confirmed = window.confirm(
+      `${nextStatus ? "Activate" : "Deactivate"} bin "${bin.code}"?`
+    );
+
+    if (!confirmed) return;
+
+    setSaving(true);
+    clearNotices();
+
+    try {
+      const data = await runRequest(
+        `/api/warehouse-locations/bins/${bin.id}`,
+        "PATCH",
+        {
+          is_active: nextStatus ? 1 : 0,
+        }
+      );
+
+      setMessage(
+        data.message ||
+          `Bin ${nextStatus ? "activated" : "deactivated"} successfully.`
+      );
+
+      await loadLocations(selectedWarehouse);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /* =====================================================
+     SAVE WAREHOUSE
+  ===================================================== */
+
   async function saveWarehouse(event) {
     event.preventDefault();
 
     const editing = Boolean(editingWarehouse);
 
-    if (editing ? !canUpdateWarehouse : !canCreateWarehouse) {
-      setError("You do not have permission to perform this operation.");
+    if (
+      editing
+        ? !canUpdateWarehouse
+        : !canCreateWarehouse
+    ) {
+      setError("You do not have permission to perform this action.");
+      return;
+    }
+
+    if (!warehouseForm.name.trim() || !warehouseForm.code.trim()) {
+      setError("Warehouse name and code are required.");
       return;
     }
 
     setSaving(true);
-    setError("");
-    setMessage("");
+    clearNotices();
 
     try {
       const data = await runRequest(
@@ -636,10 +983,15 @@ export default function BinManagementPanel({
           ? `/api/warehouses/${editingWarehouse}`
           : "/api/warehouses",
         editing ? "PATCH" : "POST",
-        warehouseForm
+        {
+          name: warehouseForm.name.trim(),
+          code: warehouseForm.code.trim().toUpperCase(),
+          address: warehouseForm.address.trim(),
+        }
       );
 
       setMessage(data.message || "Warehouse saved successfully.");
+
       resetWarehouseForm();
       await loadWarehouses();
     } catch (err) {
@@ -649,60 +1001,21 @@ export default function BinManagementPanel({
     }
   }
 
-  function editWarehouse(warehouse) {
-    if (!canUpdateWarehouse) return;
-
-    setEditingWarehouse(String(warehouse.id));
-    setWarehouseForm({
-      name: warehouse.name || "",
-      code: warehouse.code || "",
-      address: warehouse.address || "",
-    });
-
-    setError("");
-    setMessage("");
-  }
-
-  async function toggleWarehouse(warehouse) {
-    if (!canUpdateWarehouse) return;
-
-    const nextStatus = !Boolean(warehouse.is_active);
-
-    if (
-      !window.confirm(
-        `${nextStatus ? "Activate" : "Deactivate"} warehouse "${warehouse.name}"?`
-      )
-    ) {
-      return;
-    }
-
-    setSaving(true);
-    setError("");
-    setMessage("");
-
-    try {
-      const data = await runRequest(
-        `/api/warehouses/${warehouse.id}`,
-        "PATCH",
-        { is_active: nextStatus }
-      );
-
-      setMessage(data.message || "Warehouse status updated.");
-      await loadWarehouses();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  }
+  /* =====================================================
+     SAVE RACK
+  ===================================================== */
 
   async function saveRack(event) {
     event.preventDefault();
 
     const editing = Boolean(editingRack);
 
-    if (editing ? !canUpdateWarehouse : !canCreateWarehouse) {
-      setError("You do not have permission to perform this operation.");
+    if (
+      editing
+        ? !canUpdateWarehouse
+        : !canCreateLocations
+    ) {
+      setError("You do not have permission to perform this action.");
       return;
     }
 
@@ -711,9 +1024,13 @@ export default function BinManagementPanel({
       return;
     }
 
+    if (!rackForm.code.trim() || !rackForm.name.trim()) {
+      setError("Rack code and name are required.");
+      return;
+    }
+
     setSaving(true);
-    setError("");
-    setMessage("");
+    clearNotices();
 
     try {
       const data = await runRequest(
@@ -722,14 +1039,19 @@ export default function BinManagementPanel({
           : "/api/warehouse-locations",
         editing ? "PATCH" : "POST",
         editing
-          ? rackForm
+          ? {
+              code: rackForm.code.trim().toUpperCase(),
+              name: rackForm.name.trim(),
+            }
           : {
               warehouseId: selectedWarehouse,
-              ...rackForm,
+              code: rackForm.code.trim().toUpperCase(),
+              name: rackForm.name.trim(),
             }
       );
 
       setMessage(data.message || "Rack saved successfully.");
+
       resetRackForm();
       await loadLocations(selectedWarehouse);
     } catch (err) {
@@ -739,71 +1061,36 @@ export default function BinManagementPanel({
     }
   }
 
-  function startEditRack(rack) {
-    if (!canUpdateWarehouse) return;
-
-    setEditingRack(String(rack.id));
-    setRackForm({
-      code: rack.code || "",
-      name: rack.name || "",
-    });
-
-    resetBinForm();
-    setError("");
-    setMessage("");
-  }
-
-  async function toggleRack(rack) {
-    if (!canUpdateWarehouse) return;
-
-    const nextStatus = !Boolean(rack.is_active);
-
-    if (
-      !window.confirm(
-        `${nextStatus ? "Activate" : "Deactivate"} rack "${rack.code}"?`
-      )
-    ) {
-      return;
-    }
-
-    setSaving(true);
-    setError("");
-    setMessage("");
-
-    try {
-      const data = await runRequest(
-        `/api/warehouse-locations/racks/${rack.id}`,
-        "PATCH",
-        { is_active: nextStatus }
-      );
-
-      setMessage(data.message || "Rack status updated.");
-      await loadLocations(selectedWarehouse);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  }
+  /* =====================================================
+     SAVE BIN
+  ===================================================== */
 
   async function saveBin(event) {
     event.preventDefault();
 
     const editing = Boolean(editingBin);
 
-    if (editing ? !canUpdateWarehouse : !canCreateWarehouse) {
-      setError("You do not have permission to perform this operation.");
+    if (
+      editing
+        ? !canUpdateWarehouse
+        : !canCreateLocations
+    ) {
+      setError("You do not have permission to perform this action.");
+      return;
+    }
+
+    if (!binForm.code.trim()) {
+      setError("Bin code is required.");
       return;
     }
 
     if (!editing && !binForm.rackId) {
-      setError("Select a rack before creating a bin.");
+      setError("Select a parent rack before creating a bin.");
       return;
     }
 
     setSaving(true);
-    setError("");
-    setMessage("");
+    clearNotices();
 
     try {
       const data = await runRequest(
@@ -813,17 +1100,18 @@ export default function BinManagementPanel({
         editing ? "PATCH" : "POST",
         editing
           ? {
-              code: binForm.code,
-              name: binForm.name,
+              code: binForm.code.trim().toUpperCase(),
+              name: binForm.name.trim(),
             }
           : {
               rackId: binForm.rackId,
-              code: binForm.code,
-              name: binForm.name,
+              code: binForm.code.trim().toUpperCase(),
+              name: binForm.name.trim(),
             }
       );
 
       setMessage(data.message || "Bin saved successfully.");
+
       resetBinForm();
       await loadLocations(selectedWarehouse);
     } catch (err) {
@@ -833,53 +1121,9 @@ export default function BinManagementPanel({
     }
   }
 
-  function startEditBin(bin) {
-    if (!canUpdateWarehouse) return;
-
-    setEditingBin(String(bin.id));
-    setBinForm({
-      code: bin.code || "",
-      name: bin.name || "",
-      rackId: String(bin.rack_id || ""),
-    });
-
-    resetRackForm();
-    setError("");
-    setMessage("");
-  }
-
-  async function toggleBin(bin) {
-    if (!canUpdateWarehouse) return;
-
-    const nextStatus = !Boolean(bin.is_active);
-
-    if (
-      !window.confirm(
-        `${nextStatus ? "Activate" : "Deactivate"} bin "${bin.code}"?`
-      )
-    ) {
-      return;
-    }
-
-    setSaving(true);
-    setError("");
-    setMessage("");
-
-    try {
-      const data = await runRequest(
-        `/api/warehouse-locations/bins/${bin.id}`,
-        "PATCH",
-        { is_active: nextStatus }
-      );
-
-      setMessage(data.message || "Bin status updated.");
-      await loadLocations(selectedWarehouse);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  }
+  /* =====================================================
+     RECEIVE STOCK
+  ===================================================== */
 
   async function submitStock(event) {
     event.preventDefault();
@@ -889,32 +1133,35 @@ export default function BinManagementPanel({
       return;
     }
 
+    if (!selectedProduct?.id) {
+      setError("No product was supplied to bin management.");
+      return;
+    }
+
+    if (!selectedWarehouse) {
+      setError("Select a warehouse.");
+      return;
+    }
+
+    if (!binId) {
+      setError("Select an active bin.");
+      return;
+    }
+
+    if (
+      !/^\d{1,11}(\.\d{1,3})?$/.test(quantity.trim()) ||
+      Number(quantity) <= 0
+    ) {
+      setError(
+        "Enter a positive quantity with up to 3 decimal places."
+      );
+      return;
+    }
+
     setSaving(true);
-    setError("");
-    setMessage("");
+    clearNotices();
 
     try {
-      if (!selectedProduct?.id) {
-        throw new Error("No product was supplied to bin management.");
-      }
-
-      if (!selectedWarehouse) {
-        throw new Error("Select a warehouse.");
-      }
-
-      if (!binId) {
-        throw new Error("Select an active bin.");
-      }
-
-      if (
-        !/^\d{1,11}(\.\d{1,3})?$/.test(quantity.trim()) ||
-        Number(quantity) <= 0
-      ) {
-        throw new Error(
-          "Enter a positive quantity with up to 3 decimal places."
-        );
-      }
-
       const data = await runRequest(
         "/api/inventory/receive",
         "POST",
@@ -934,6 +1181,7 @@ export default function BinManagementPanel({
       setQuantity("");
       setReference("");
       setNotes("");
+      setBinId("");
 
       await refreshAll();
     } catch (err) {
@@ -943,6 +1191,10 @@ export default function BinManagementPanel({
     }
   }
 
+  /* =====================================================
+     LOADING STATE
+  ===================================================== */
+
   if (loading) {
     return (
       <div className="space-y-5">
@@ -950,6 +1202,7 @@ export default function BinManagementPanel({
           <div className="h-7 w-56 animate-pulse rounded-lg bg-white/20" />
           <div className="mt-3 h-4 w-80 max-w-full animate-pulse rounded bg-white/10" />
         </div>
+
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[1, 2, 3, 4].map((item) => (
             <div
@@ -958,49 +1211,58 @@ export default function BinManagementPanel({
             />
           ))}
         </div>
+
         <div className="h-64 animate-pulse rounded-2xl bg-slate-100" />
       </div>
     );
   }
 
+  /* =====================================================
+     MAIN UI
+  ===================================================== */
+
   return (
-    <div className="space-y-6 pb-4">
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-6 text-white shadow-lg sm:p-8">
-        <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-blue-400/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-28 left-1/3 h-64 w-64 rounded-full bg-indigo-400/10 blur-3xl" />
+    <div className="space-y-6 pb-6">
+      {/* PAGE HEADER */}
 
-        <div className="relative">
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-200">
-            Inventory location control
-          </p>
-          <h2 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">
-            Warehouse, Rack and Bin Management
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-            Organize storage locations, manage warehouse availability, and
-            receive product stock directly into the correct bin.
-          </p>
+      <section className="overflow-hidden rounded-3xl bg-slate-900 text-white shadow-sm">
+        <div className="flex flex-col gap-5 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-7">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-300">
+              Inventory locations
+            </p>
 
-          {selectedProduct && (
-            <div className="mt-6 inline-flex max-w-full flex-col rounded-2xl border border-white/10 bg-white/10 px-4 py-3 backdrop-blur sm:flex-row sm:items-center sm:gap-5">
-              <div>
-                <p className="text-xs font-medium text-slate-300">
-                  Current product
-                </p>
-                <p className="mt-1 truncate text-sm font-bold text-white">
-                  {selectedProduct.name}
-                </p>
-              </div>
-              <div className="mt-2 border-t border-white/15 pt-2 sm:mt-0 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
-                <p className="text-xs text-slate-300">SKU</p>
-                <p className="mt-1 font-mono text-sm font-semibold text-white">
-                  {selectedProduct.sku || "Not assigned"}
-                </p>
-              </div>
-            </div>
-          )}
+            <h2 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
+              Warehouse & Bin Management
+            </h2>
+
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
+              Organize your warehouses, racks, and storage bins.
+              Receive stock directly into the correct storage location.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={refreshing || !canViewWarehouse}
+            onClick={async () => {
+              clearNotices();
+
+              try {
+                await refreshAll();
+                setMessage("Warehouse information refreshed.");
+              } catch (err) {
+                setError(err.message);
+              }
+            }}
+            className="inline-flex shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
+          >
+            {refreshing ? "Refreshing..." : "Refresh Data"}
+          </button>
         </div>
       </section>
+
+      {/* NOTIFICATIONS */}
 
       {error && (
         <div
@@ -1011,6 +1273,7 @@ export default function BinManagementPanel({
             <p className="font-semibold">Something needs your attention</p>
             <p className="mt-1">{error}</p>
           </div>
+
           <button
             type="button"
             onClick={() => setError("")}
@@ -1030,6 +1293,7 @@ export default function BinManagementPanel({
             <p className="font-semibold">Operation completed</p>
             <p className="mt-1">{message}</p>
           </div>
+
           <button
             type="button"
             onClick={() => setMessage("")}
@@ -1040,40 +1304,51 @@ export default function BinManagementPanel({
         </div>
       )}
 
+      {/* PERMISSION NOTICE */}
+
       {!canViewWarehouse && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          Warehouse View permission is required to display warehouses, racks,
-          and bins.
+          Warehouse View permission is required to display warehouses,
+          racks, and bins.
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard
-          label="Total Warehouses"
-          value={warehouses.length}
-          description={`${activeWarehouses.length} currently active`}
-        />
-        <SummaryCard
-          label="Active Racks"
-          value={activeRackCount}
-          description="In the selected warehouse"
-        />
-        <SummaryCard
-          label="Active Bins"
-          value={activeBinCount}
-          description="Available storage locations"
-        />
-        <SummaryCard
-          label="Product Allocations"
-          value={productLocations.length}
-          description="Recorded bin allocations"
-        />
-      </div>
-
       {!selectedProduct && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          No product was supplied. Open this panel from a product detail page
-          to receive stock and view product allocations.
+          No product was supplied. Open this panel from a product detail
+          page to receive stock and view product allocations.
+        </div>
+      )}
+
+      {/* SUMMARY */}
+
+      {canViewWarehouse && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <SummaryCard
+            label="Total Warehouses"
+            value={warehouses.length}
+            description={`${activeWarehouses.length} active warehouses`}
+          />
+
+          <SummaryCard
+            label="Active Racks"
+            value={activeRackCount}
+            description="In selected warehouse"
+          />
+
+          <SummaryCard
+            label="Total Bins"
+            value={totalBinCount}
+            description={`${activeBinCount} active storage bins`}
+          />
+
+          <SummaryCard
+            label="Selected Warehouse"
+            value={selectedWarehouseData ? "Selected" : "None"}
+            description={
+              selectedWarehouseData?.name || "Choose a warehouse below"
+            }
+          />
         </div>
       )}
 
@@ -1082,15 +1357,14 @@ export default function BinManagementPanel({
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <SectionHeader
           title="Warehouse Management"
-          description="Create warehouses, update their details, and control their availability."
+          description="Create warehouses, update their information, and control their availability."
           action={
             (canCreateWarehouse || canUpdateWarehouse) && (
               <button
                 type="button"
                 onClick={() => {
                   resetWarehouseForm();
-                  setError("");
-                  setMessage("");
+                  clearNotices();
                 }}
                 className={secondaryButton}
               >
@@ -1100,19 +1374,30 @@ export default function BinManagementPanel({
           }
         />
 
-        {(editingWarehouse ? canUpdateWarehouse : canCreateWarehouse) && (
+        {(editingWarehouse
+          ? canUpdateWarehouse
+          : canCreateWarehouse) && (
           <form
             onSubmit={saveWarehouse}
             className="mt-5 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:p-5"
           >
             <div className="mb-4">
-              <h4 className="text-sm font-bold text-slate-800">
-                {editingWarehouse
-                  ? "Update warehouse details"
-                  : "Create a warehouse"}
-              </h4>
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-bold text-slate-800">
+                  {editingWarehouse
+                    ? "Update warehouse"
+                    : "Create a new warehouse"}
+                </h4>
+
+                {editingWarehouse && (
+                  <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">
+                    Editing
+                  </span>
+                )}
+              </div>
+
               <p className="mt-1 text-xs text-slate-500">
-                Enter a unique warehouse name and code.
+                Enter the warehouse name, unique code, and optional address.
               </p>
             </div>
 
@@ -1122,11 +1407,11 @@ export default function BinManagementPanel({
                   required
                   maxLength={150}
                   value={warehouseForm.name}
-                  onChange={(e) =>
-                    setWarehouseForm({
-                      ...warehouseForm,
-                      name: e.target.value,
-                    })
+                  onChange={(event) =>
+                    setWarehouseForm((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
                   }
                   placeholder="Example: Main Warehouse"
                   className={inputClass}
@@ -1138,11 +1423,11 @@ export default function BinManagementPanel({
                   required
                   maxLength={30}
                   value={warehouseForm.code}
-                  onChange={(e) =>
-                    setWarehouseForm({
-                      ...warehouseForm,
-                      code: e.target.value.toUpperCase(),
-                    })
+                  onChange={(event) =>
+                    setWarehouseForm((current) => ({
+                      ...current,
+                      code: event.target.value.toUpperCase(),
+                    }))
                   }
                   placeholder="Example: WH-001"
                   className={inputClass}
@@ -1155,11 +1440,11 @@ export default function BinManagementPanel({
               >
                 <input
                   value={warehouseForm.address}
-                  onChange={(e) =>
-                    setWarehouseForm({
-                      ...warehouseForm,
-                      address: e.target.value,
-                    })
+                  onChange={(event) =>
+                    setWarehouseForm((current) => ({
+                      ...current,
+                      address: event.target.value,
+                    }))
                   }
                   placeholder="Enter warehouse address"
                   className={inputClass}
@@ -1167,42 +1452,36 @@ export default function BinManagementPanel({
               </Field>
             </div>
 
-            <div className="mt-5 flex flex-wrap gap-2">
-              <button disabled={saving} className={primaryButton}>
-                {saving
-                  ? "Saving..."
-                  : editingWarehouse
-                    ? "Update Warehouse"
-                    : "Create Warehouse"}
-              </button>
-
-              {editingWarehouse && (
-                <button
-                  type="button"
-                  onClick={resetWarehouseForm}
-                  className={secondaryButton}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
+            <FormActions
+              saving={saving}
+              editing={editingWarehouse}
+              editLabel="Update Warehouse"
+              createLabel="Create Warehouse"
+              onCancel={resetWarehouseForm}
+            />
           </form>
         )}
 
         {canViewWarehouse && (
           <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200">
             <div className="flex flex-col gap-2 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm font-bold text-slate-800">
-                Registered Warehouses
-              </p>
-              <p className="text-xs text-slate-500">
+              <div>
+                <p className="text-sm font-bold text-slate-800">
+                  Registered Warehouses
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Manage your available storage facilities.
+                </p>
+              </div>
+
+              <p className="text-xs font-semibold text-slate-500">
                 {warehouses.length} warehouse
-                {warehouses.length === 1 ? "" : "s"} found
+                {warehouses.length === 1 ? "" : "s"}
               </p>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] text-left text-sm">
+              <table className="w-full min-w-[680px] text-left text-sm">
                 <thead className="border-y border-slate-200 bg-white text-xs uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Warehouse</th>
@@ -1214,24 +1493,42 @@ export default function BinManagementPanel({
                     </th>
                   </tr>
                 </thead>
+
                 <tbody className="divide-y divide-slate-100">
                   {warehouses.map((warehouse) => (
                     <tr
                       key={warehouse.id}
-                      className="transition hover:bg-slate-50"
+                      className={`transition hover:bg-slate-50 ${
+                        String(selectedWarehouse) === String(warehouse.id)
+                          ? "bg-blue-50/40"
+                          : ""
+                      }`}
                     >
-                      <td className="px-4 py-3.5 font-semibold text-slate-800">
-                        {warehouse.name}
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-800">
+                          {warehouse.name}
+                        </div>
+
+                        {String(selectedWarehouse) ===
+                          String(warehouse.id) && (
+                          <span className="mt-1 inline-block text-xs font-semibold text-blue-600">
+                            Currently selected
+                          </span>
+                        )}
                       </td>
+
                       <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
                         {warehouse.code}
                       </td>
+
                       <td className="max-w-[220px] truncate px-4 py-3.5 text-slate-500">
                         {warehouse.address || "Not provided"}
                       </td>
+
                       <td className="px-4 py-3.5">
-                        <StatusBadge active={Boolean(warehouse.is_active)} />
+                        <StatusBadge active={warehouse.is_active} />
                       </td>
+
                       <td className="px-4 py-3.5">
                         <div className="flex justify-end gap-2">
                           {canUpdateWarehouse && (
@@ -1239,17 +1536,22 @@ export default function BinManagementPanel({
                               <button
                                 type="button"
                                 onClick={() => editWarehouse(warehouse)}
-                                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                className={smallButton}
                               >
                                 Edit
                               </button>
+
                               <button
                                 type="button"
                                 disabled={saving}
                                 onClick={() => toggleWarehouse(warehouse)}
-                                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                                className={`${smallButton} ${
+                                  isActive(warehouse.is_active)
+                                    ? "hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                                    : "hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
+                                }`}
                               >
-                                {warehouse.is_active
+                                {isActive(warehouse.is_active)
                                   ? "Deactivate"
                                   : "Activate"}
                               </button>
@@ -1265,7 +1567,11 @@ export default function BinManagementPanel({
                       <td colSpan={5} className="p-6">
                         <EmptyState
                           title="No warehouses available"
-                          description="Create your first warehouse using the form above."
+                          description={
+                            canCreateWarehouse
+                              ? "Create your first warehouse using the form above."
+                              : "No warehouses have been registered yet."
+                          }
                         />
                       </td>
                     </tr>
@@ -1282,7 +1588,7 @@ export default function BinManagementPanel({
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <SectionHeader
           title="Rack and Bin Management"
-          description="Choose a warehouse, then organize its racks and storage bins."
+          description="Organize each warehouse into racks and individual storage bins."
         />
 
         {canViewWarehouse && (
@@ -1301,23 +1607,22 @@ export default function BinManagementPanel({
                   setSelectedWarehouse(value);
                   resetRackForm();
                   resetBinForm();
-                  setError("");
-                  setMessage("");
+                  clearNotices();
                 }}
               />
             </Field>
 
             {selectedWarehouseData && (
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span className="font-semibold">
+                <span className="font-semibold text-slate-800">
                   {selectedWarehouseData.name}
                 </span>
+
                 <span className="rounded-full bg-white px-2.5 py-1 font-mono">
                   {selectedWarehouseData.code}
                 </span>
-                <StatusBadge
-                  active={Boolean(selectedWarehouseData.is_active)}
-                />
+
+                <StatusBadge active={selectedWarehouseData.is_active} />
               </div>
             )}
           </div>
@@ -1325,16 +1630,29 @@ export default function BinManagementPanel({
 
         {canViewWarehouse && selectedWarehouse && (
           <>
+            {/* RACK AND BIN FORMS */}
+
             <div className="mt-5 grid gap-5 xl:grid-cols-2">
-              {(editingRack ? canUpdateWarehouse : canCreateWarehouse) && (
+              {(editingRack
+                ? canUpdateWarehouse
+                : canCreateLocations) && (
                 <form
                   onSubmit={saveRack}
                   className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5"
                 >
                   <div className="mb-4">
-                    <h4 className="font-bold text-slate-800">
-                      {editingRack ? "Edit Rack" : "Create New Rack"}
-                    </h4>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-bold text-slate-800">
+                        {editingRack ? "Edit Rack" : "Create New Rack"}
+                      </h4>
+
+                      {editingRack && (
+                        <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">
+                          Editing
+                        </span>
+                      )}
+                    </div>
+
                     <p className="mt-1 text-xs text-slate-500">
                       Define a rack inside the selected warehouse.
                     </p>
@@ -1346,11 +1664,11 @@ export default function BinManagementPanel({
                         required
                         maxLength={30}
                         value={rackForm.code}
-                        onChange={(e) =>
-                          setRackForm({
-                            ...rackForm,
-                            code: e.target.value.toUpperCase(),
-                          })
+                        onChange={(event) =>
+                          setRackForm((current) => ({
+                            ...current,
+                            code: event.target.value.toUpperCase(),
+                          }))
                         }
                         placeholder="Example: RACK-A01"
                         className={inputClass}
@@ -1362,11 +1680,11 @@ export default function BinManagementPanel({
                         required
                         maxLength={100}
                         value={rackForm.name}
-                        onChange={(e) =>
-                          setRackForm({
-                            ...rackForm,
-                            name: e.target.value,
-                          })
+                        onChange={(event) =>
+                          setRackForm((current) => ({
+                            ...current,
+                            name: event.target.value,
+                          }))
                         }
                         placeholder="Example: Tyre Storage Rack"
                         className={inputClass}
@@ -1374,36 +1692,36 @@ export default function BinManagementPanel({
                     </Field>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    <button disabled={saving} className={primaryButton}>
-                      {saving
-                        ? "Saving..."
-                        : editingRack
-                          ? "Update Rack"
-                          : "Create Rack"}
-                    </button>
-                    {editingRack && (
-                      <button
-                        type="button"
-                        onClick={resetRackForm}
-                        className={secondaryButton}
-                      >
-                        Cancel
-                      </button>
-                    )}
-                  </div>
+                  <FormActions
+                    saving={saving}
+                    editing={editingRack}
+                    editLabel="Update Rack"
+                    createLabel="Create Rack"
+                    onCancel={resetRackForm}
+                  />
                 </form>
               )}
 
-              {(editingBin ? canUpdateWarehouse : canCreateWarehouse) && (
+              {(editingBin
+                ? canUpdateWarehouse
+                : canCreateLocations) && (
                 <form
                   onSubmit={saveBin}
                   className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5"
                 >
                   <div className="mb-4">
-                    <h4 className="font-bold text-slate-800">
-                      {editingBin ? "Edit Bin" : "Create New Bin"}
-                    </h4>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-bold text-slate-800">
+                        {editingBin ? "Edit Bin" : "Create New Bin"}
+                      </h4>
+
+                      {editingBin && (
+                        <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">
+                          Editing
+                        </span>
+                      )}
+                    </div>
+
                     <p className="mt-1 text-xs text-slate-500">
                       Add a specific storage position within a rack.
                     </p>
@@ -1419,11 +1737,12 @@ export default function BinManagementPanel({
                           placeholder="Select an active rack"
                           searchPlaceholder="Search rack by code or name..."
                           onChange={(value) =>
-                            setBinForm({
-                              ...binForm,
+                            setBinForm((current) => ({
+                              ...current,
                               rackId: value,
-                            })
+                            }))
                           }
+                          disabled={!activeRackOptions.length}
                         />
                       </Field>
                     )}
@@ -1433,11 +1752,11 @@ export default function BinManagementPanel({
                         required
                         maxLength={30}
                         value={binForm.code}
-                        onChange={(e) =>
-                          setBinForm({
-                            ...binForm,
-                            code: e.target.value.toUpperCase(),
-                          })
+                        onChange={(event) =>
+                          setBinForm((current) => ({
+                            ...current,
+                            code: event.target.value.toUpperCase(),
+                          }))
                         }
                         placeholder="Example: BIN-A01-01"
                         className={inputClass}
@@ -1446,16 +1765,16 @@ export default function BinManagementPanel({
 
                     <Field
                       label="Bin Name"
-                      hint="Optional description of the storage position."
+                      hint="Optional description of this storage position."
                     >
                       <input
                         maxLength={100}
                         value={binForm.name}
-                        onChange={(e) =>
-                          setBinForm({
-                            ...binForm,
-                            name: e.target.value,
-                          })
+                        onChange={(event) =>
+                          setBinForm((current) => ({
+                            ...current,
+                            name: event.target.value,
+                          }))
                         }
                         placeholder="Example: Premium Tyres"
                         className={inputClass}
@@ -1463,48 +1782,42 @@ export default function BinManagementPanel({
                     </Field>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    <button disabled={saving} className={primaryButton}>
-                      {saving
-                        ? "Saving..."
-                        : editingBin
-                          ? "Update Bin"
-                          : "Create Bin"}
-                    </button>
-                    {editingBin && (
-                      <button
-                        type="button"
-                        onClick={resetBinForm}
-                        className={secondaryButton}
-                      >
-                        Cancel
-                      </button>
-                    )}
-                  </div>
+                  <FormActions
+                    saving={saving}
+                    editing={editingBin}
+                    editLabel="Update Bin"
+                    createLabel="Create Bin"
+                    onCancel={resetBinForm}
+                  />
                 </form>
               )}
             </div>
 
-            <div className="mt-6">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            {/* STORAGE STRUCTURE */}
+
+            <div className="mt-7">
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h4 className="font-bold text-slate-900">
                     Storage Structure
                   </h4>
+
                   <p className="mt-1 text-xs text-slate-500">
                     Racks and bins belonging to the selected warehouse.
                   </p>
                 </div>
-                <div className="flex gap-2">
+
+                <div className="flex flex-wrap gap-2">
                   <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700">
                     {racks.length} Racks
                   </span>
+
                   <span className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
-                    {racks.reduce(
-                      (total, rack) => total + (rack.bins || []).length,
-                      0
-                    )}{" "}
-                    Bins
+                    {totalBinCount} Bins
+                  </span>
+
+                  <span className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                    {activeBinCount} Active
                   </span>
                 </div>
               </div>
@@ -1521,11 +1834,14 @@ export default function BinManagementPanel({
                           <h5 className="font-bold text-slate-900">
                             {rack.code}
                           </h5>
-                          <StatusBadge active={Boolean(rack.is_active)} />
+
+                          <StatusBadge active={rack.is_active} />
                         </div>
-                        <p className="mt-1 text-sm text-slate-600">
+
+                        <p className="mt-2 text-sm text-slate-600">
                           {rack.name}
                         </p>
+
                         <p className="mt-1 text-xs text-slate-500">
                           {(rack.bins || []).length} storage bin
                           {(rack.bins || []).length === 1 ? "" : "s"}
@@ -1541,13 +1857,16 @@ export default function BinManagementPanel({
                           >
                             Edit Rack
                           </button>
+
                           <button
                             type="button"
                             disabled={saving}
                             onClick={() => toggleRack(rack)}
                             className={secondaryButton}
                           >
-                            {rack.is_active ? "Deactivate" : "Activate"}
+                            {isActive(rack.is_active)
+                              ? "Deactivate"
+                              : "Activate"}
                           </button>
                         </div>
                       )}
@@ -1560,17 +1879,21 @@ export default function BinManagementPanel({
                             <th className="px-4 py-3 font-semibold">
                               Bin Code
                             </th>
+
                             <th className="px-4 py-3 font-semibold">
                               Bin Name
                             </th>
+
                             <th className="px-4 py-3 font-semibold">
                               Status
                             </th>
+
                             <th className="px-4 py-3 text-right font-semibold">
                               Actions
                             </th>
                           </tr>
                         </thead>
+
                         <tbody className="divide-y divide-slate-100">
                           {(rack.bins || []).map((bin) => (
                             <tr
@@ -1580,31 +1903,33 @@ export default function BinManagementPanel({
                               <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">
                                 {bin.code}
                               </td>
+
                               <td className="px-4 py-3 text-slate-600">
                                 {bin.name || "Unnamed bin"}
                               </td>
+
                               <td className="px-4 py-3">
-                                <StatusBadge
-                                  active={Boolean(bin.is_active)}
-                                />
+                                <StatusBadge active={bin.is_active} />
                               </td>
+
                               <td className="px-4 py-3">
                                 {canUpdateWarehouse && (
                                   <div className="flex justify-end gap-2">
                                     <button
                                       type="button"
                                       onClick={() => startEditBin(bin)}
-                                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                      className={smallButton}
                                     >
                                       Edit
                                     </button>
+
                                     <button
                                       type="button"
                                       disabled={saving}
                                       onClick={() => toggleBin(bin)}
-                                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                                      className={smallButton}
                                     >
-                                      {bin.is_active
+                                      {isActive(bin.is_active)
                                         ? "Deactivate"
                                         : "Activate"}
                                     </button>
@@ -1634,8 +1959,8 @@ export default function BinManagementPanel({
                   <EmptyState
                     title="No racks found"
                     description={
-                      canCreateWarehouse
-                        ? "Create the first rack using the form above."
+                      canCreateLocations
+                        ? "Create the first rack using the form above. You can then add bins inside it."
                         : "There are currently no racks in this warehouse."
                     }
                   />
@@ -1648,8 +1973,12 @@ export default function BinManagementPanel({
         {canViewWarehouse && !selectedWarehouse && (
           <div className="mt-5">
             <EmptyState
-              title="No warehouse selected"
-              description="Select an active warehouse to view and manage its racks and bins."
+              title="No active warehouse selected"
+              description={
+                canCreateWarehouse
+                  ? "Create a warehouse or activate an existing one to manage its racks and bins."
+                  : "Select an active warehouse to view and manage its storage locations."
+              }
             />
           </div>
         )}
@@ -1665,21 +1994,37 @@ export default function BinManagementPanel({
           />
 
           <div className="mt-5 rounded-2xl border border-blue-100 bg-blue-50/60 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
-              Product receiving
-            </p>
-            <p className="mt-1 text-base font-bold text-slate-900">
-              {selectedProduct.name}
-            </p>
-            <p className="mt-1 font-mono text-xs text-slate-600">
-              SKU: {selectedProduct.sku || "Not assigned"}
-            </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
+                  Product receiving
+                </p>
+
+                <p className="mt-1 text-base font-bold text-slate-900">
+                  {selectedProduct.name}
+                </p>
+
+                <p className="mt-1 font-mono text-xs text-slate-600">
+                  SKU: {selectedProduct.sku || "Not assigned"}
+                </p>
+
+                {selectedProduct.barcode && (
+                  <p className="mt-1 font-mono text-xs text-slate-600">
+                    Barcode: {selectedProduct.barcode}
+                  </p>
+                )}
+              </div>
+
+              <span className="inline-flex w-fit items-center rounded-lg bg-white px-3 py-2 text-xs font-semibold text-blue-700">
+                Product ID: {selectedProduct.id}
+              </span>
+            </div>
           </div>
 
           {!canViewWarehouse ? (
             <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
-              Warehouse View permission is required to select a warehouse and
-              bin.
+              Warehouse View permission is required to select a warehouse
+              and bin.
             </p>
           ) : !canReceive ? (
             <p className="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">
@@ -1716,7 +2061,9 @@ export default function BinManagementPanel({
                     value={binId}
                     placeholder="Select active bin"
                     searchPlaceholder="Search by rack code, rack name or bin..."
-                    disabled={!selectedWarehouse || availableBins.length === 0}
+                    disabled={
+                      !selectedWarehouse || availableBins.length === 0
+                    }
                     onChange={setBinId}
                   />
                 </Field>
@@ -1729,7 +2076,7 @@ export default function BinManagementPanel({
                     required
                     inputMode="decimal"
                     value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
+                    onChange={(event) => setQuantity(event.target.value)}
                     placeholder="Example: 10"
                     className={inputClass}
                   />
@@ -1742,7 +2089,7 @@ export default function BinManagementPanel({
                   <input
                     maxLength={150}
                     value={reference}
-                    onChange={(e) => setReference(e.target.value)}
+                    onChange={(event) => setReference(event.target.value)}
                     placeholder="Example: PO-2026-001"
                     className={inputClass}
                   />
@@ -1754,8 +2101,8 @@ export default function BinManagementPanel({
                   maxLength={5000}
                   rows={4}
                   value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Enter any additional receiving information..."
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="Enter additional receiving information..."
                   className={inputClass}
                 />
               </Field>
@@ -1765,11 +2112,13 @@ export default function BinManagementPanel({
                   <p className="text-sm font-bold text-slate-800">
                     Confirm stock receipt
                   </p>
+
                   <p className="mt-1 text-xs text-slate-500">
                     The selected quantity will be recorded against this
                     product and bin.
                   </p>
                 </div>
+
                 <button
                   type="submit"
                   disabled={
@@ -1777,7 +2126,8 @@ export default function BinManagementPanel({
                     !canReceive ||
                     !selectedProduct ||
                     !selectedWarehouse ||
-                    !binId
+                    !binId ||
+                    !quantity.trim()
                   }
                   className={primaryButton}
                 >
@@ -1800,10 +2150,17 @@ export default function BinManagementPanel({
 
           <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200">
             <div className="flex flex-col gap-2 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm font-bold text-slate-800">
-                Allocation Records
-              </p>
-              <p className="text-xs text-slate-500">
+              <div>
+                <p className="text-sm font-bold text-slate-800">
+                  Allocation Records
+                </p>
+
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Product storage information
+                </p>
+              </div>
+
+              <p className="text-xs font-semibold text-slate-500">
                 {productLocations.length} record
                 {productLocations.length === 1 ? "" : "s"}
               </p>
@@ -1813,33 +2170,42 @@ export default function BinManagementPanel({
               <table className="w-full min-w-[600px] text-left text-sm">
                 <thead className="border-y border-slate-200 bg-white text-xs uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Warehouse</th>
+                    <th className="px-4 py-3 font-semibold">
+                      Warehouse
+                    </th>
+
                     <th className="px-4 py-3 font-semibold">Rack</th>
+
                     <th className="px-4 py-3 font-semibold">Bin</th>
+
                     <th className="px-4 py-3 text-right font-semibold">
                       Quantity
                     </th>
                   </tr>
                 </thead>
+
                 <tbody className="divide-y divide-slate-100">
                   {productLocations.map((location, index) => (
                     <tr
-                      key={`${location.warehouse_id || location.warehouse}-${location.bin_id || location.bin}-${index}`}
+                      key={`${
+                        location.warehouse_id || location.warehouse
+                      }-${location.bin_id || location.bin}-${index}`}
                       className="transition hover:bg-slate-50"
                     >
                       <td className="px-4 py-3.5 font-semibold text-slate-800">
                         {location.warehouse || "Not specified"}
                       </td>
+
                       <td className="px-4 py-3.5 text-slate-600">
                         {location.rack || "Not specified"}
                       </td>
+
                       <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
                         {location.bin || "Not specified"}
                       </td>
+
                       <td className="px-4 py-3.5 text-right font-bold tabular-nums text-slate-900">
-                        {Number(location.quantity || 0).toLocaleString(
-                          "en-US"
-                        )}
+                        {formatNumber(location.quantity)}
                       </td>
                     </tr>
                   ))}
