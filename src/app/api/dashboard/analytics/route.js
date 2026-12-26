@@ -3,7 +3,7 @@ import pool from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 
-export const dynamic = "force-dynamic";
+
 
 function getRows(result) {
   if (Array.isArray(result?.rows)) return result.rows;
