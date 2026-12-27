@@ -17,9 +17,18 @@ const initialRackForm = { name: "", code: "" };
 const initialBinForm = { name: "", code: "", rackId: "" };
 
 const inputClass =
-  "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
+  "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400";
 
 const labelClass = "mb-2 block text-sm font-semibold text-slate-700";
+
+const buttonPrimary =
+  "inline-flex items-center justify-center rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:bg-slate-300";
+
+const buttonSecondary =
+  "inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
+
+const sectionClass =
+  "overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm";
 
 function hasPermission(permissions, moduleKey, action) {
   return permissions.some(
@@ -72,6 +81,10 @@ function getRacks(data) {
   return [];
 }
 
+/* =========================================================
+   SUMMARY CARD
+========================================================= */
+
 function StatCard({ title, value, description, variant = "blue" }) {
   const styles = {
     blue: "bg-blue-50 text-blue-700",
@@ -80,13 +93,15 @@ function StatCard({ title, value, description, variant = "blue" }) {
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
       <p className="text-sm font-medium text-slate-500">{title}</p>
-      <p className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+
+      <p className="mt-3 text-3xl font-bold tracking-tight text-slate-900">
         {value}
       </p>
+
       <span
-        className={`mt-3 inline-flex rounded-full px-3 py-1 text-xs font-semibold ${styles[variant]}`}
+        className={`mt-3 inline-flex rounded-lg px-3 py-1.5 text-xs font-semibold ${styles[variant]}`}
       >
         {description}
       </span>
@@ -94,10 +109,35 @@ function StatCard({ title, value, description, variant = "blue" }) {
   );
 }
 
+/* =========================================================
+   SECTION HEADING
+========================================================= */
+
+function SectionHeading({ title, description, children }) {
+  return (
+    <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        {description && (
+          <p className="mt-1 text-sm leading-5 text-slate-500">
+            {description}
+          </p>
+        )}
+      </div>
+
+      {children}
+    </div>
+  );
+}
+
+/* =========================================================
+   EMPTY STATE
+========================================================= */
+
 function EmptyState({ title, description }) {
   return (
-    <div className="px-5 py-12 text-center">
-      <h3 className="font-bold text-slate-800">{title}</h3>
+    <div className="px-5 py-14 text-center">
+      <h3 className="text-base font-bold text-slate-800">{title}</h3>
       <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
         {description}
       </p>
@@ -105,19 +145,23 @@ function EmptyState({ title, description }) {
   );
 }
 
+/* =========================================================
+   ADJUSTMENT AMOUNT
+========================================================= */
+
 function AdjustmentAmount({ value }) {
   const change = Number(value || 0);
 
   const styles =
     change > 0
-      ? "bg-emerald-100 text-emerald-800"
+      ? "bg-emerald-50 text-emerald-700"
       : change < 0
-        ? "bg-rose-100 text-rose-800"
+        ? "bg-rose-50 text-rose-700"
         : "bg-slate-100 text-slate-600";
 
   return (
     <span
-      className={`inline-flex rounded-full px-3 py-1.5 text-xs font-bold ${styles}`}
+      className={`inline-flex whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold ${styles}`}
     >
       {change > 0 ? "+" : ""}
       {change.toLocaleString("en-US")}
@@ -203,7 +247,7 @@ function SearchableSelect({
           {selected?.label || placeholder}
         </span>
 
-        <span className="shrink-0 text-xs font-semibold text-slate-500">
+        <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
           Search
         </span>
       </button>
@@ -216,14 +260,14 @@ function SearchableSelect({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={`Search ${label.toLowerCase()}...`}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-500"
+              className="w-full rounded-lg border border-slate-200 px-3 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
             />
           </div>
 
           <div className="max-h-64 overflow-y-auto p-2">
             {loading ? (
-              <p className="px-3 py-5 text-center text-sm text-slate-500">
-                Loading...
+              <p className="px-3 py-6 text-center text-sm text-slate-500">
+                Loading options...
               </p>
             ) : filtered.length ? (
               filtered.map((option) => (
@@ -235,9 +279,9 @@ function SearchableSelect({
                     setOpen(false);
                     setSearch("");
                   }}
-                  className={`w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-slate-50 ${
+                  className={`w-full rounded-lg px-3 py-3 text-left text-sm transition hover:bg-blue-50 ${
                     String(option.value) === String(value)
-                      ? "font-semibold text-blue-700"
+                      ? "bg-blue-50 font-semibold text-blue-700"
                       : "text-slate-700"
                   }`}
                 >
@@ -245,13 +289,13 @@ function SearchableSelect({
                 </button>
               ))
             ) : (
-              <p className="px-3 py-5 text-center text-sm text-slate-500">
+              <p className="px-3 py-6 text-center text-sm text-slate-500">
                 No matching results found.
               </p>
             )}
           </div>
 
-          <div className="border-t border-slate-100 px-3 py-2">
+          <div className="border-t border-slate-100 bg-slate-50 px-3 py-2.5">
             <p className="text-xs text-slate-500">
               {filtered.length.toLocaleString("en-US")} matching results
             </p>
@@ -269,33 +313,35 @@ function SearchableSelect({
 function Modal({ title, description, onClose, children }) {
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4"
+      className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-[2px]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="my-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="border-b border-slate-100 px-5 py-5">
+      <div className="my-auto w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="border-b border-slate-100 px-5 py-5 sm:px-6">
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900">{title}</h2>
 
               {description && (
-                <p className="mt-1 text-sm text-slate-500">{description}</p>
+                <p className="mt-1 text-sm leading-5 text-slate-500">
+                  {description}
+                </p>
               )}
             </div>
 
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+              className="shrink-0 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
             >
               Close
             </button>
           </div>
         </div>
 
-        <div className="p-5">{children}</div>
+        <div className="p-5 sm:p-6">{children}</div>
       </div>
     </div>
   );
@@ -364,12 +410,8 @@ export default function StockAdjustmentsPage() {
     "create"
   );
 
-  // A stock adjustment needs both inventory update permission
-  // and warehouse view permission to select a valid stock location.
   const canSubmitAdjustment = canAdjust && canViewWarehouses;
 
-  // Creation controls are only available when the user can also
-  // access the warehouse and location data.
   const canRegisterWarehouse =
     canViewWarehouses && canCreateWarehouse;
 
@@ -477,7 +519,9 @@ export default function StockAdjustmentsPage() {
         );
       }
 
-      setAdjustments(data.adjustments || []);
+      setAdjustments(
+        Array.isArray(data.adjustments) ? data.adjustments : []
+      );
     } catch (err) {
       setError(err.message || "Unable to load adjustment history.");
     } finally {
@@ -510,8 +554,6 @@ export default function StockAdjustmentsPage() {
 
   /* =======================================================
      INITIAL DATA
-     Permissions are loaded FIRST.
-     Protected data is fetched only after permission checks.
   ======================================================= */
 
   useEffect(() => {
@@ -521,7 +563,6 @@ export default function StockAdjustmentsPage() {
       try {
         setError("");
 
-        // Step 1: Load permissions before requesting protected data.
         const permissionResponse = await fetch(
           "/api/permissions/current",
           { cache: "no-store" }
@@ -561,10 +602,8 @@ export default function StockAdjustmentsPage() {
           "view"
         );
 
-        // Without inventory.view, do not request inventory data.
         if (!inventoryView) return;
 
-        // Step 2: Request only the data this user is allowed to access.
         const requests = [];
 
         if (inventoryUpdate) {
@@ -580,10 +619,7 @@ export default function StockAdjustmentsPage() {
                 );
               }
 
-              return {
-                type: "products",
-                data,
-              };
+              return { type: "products", data };
             })
           );
         }
@@ -601,10 +637,7 @@ export default function StockAdjustmentsPage() {
                 );
               }
 
-              return {
-                type: "warehouses",
-                data,
-              };
+              return { type: "warehouses", data };
             })
           );
         }
@@ -641,7 +674,7 @@ export default function StockAdjustmentsPage() {
   }, []);
 
   /* =======================================================
-     LOAD RACKS AND BINS FOR SELECTED WAREHOUSE
+     LOAD RACKS AND BINS
   ======================================================= */
 
   const loadWarehouseLocations = useCallback(
@@ -1033,43 +1066,54 @@ export default function StockAdjustmentsPage() {
   }
 
   /* =======================================================
-     LOADING AND PERMISSIONS
+     LOADING
   ======================================================= */
 
   if (loading) {
     return (
       <main className="min-h-screen bg-slate-50 p-5 md:p-8">
-        <div className="mx-auto max-w-7xl animate-pulse space-y-5">
-          <div className="h-10 w-48 rounded-lg bg-slate-200" />
+        <div className="mx-auto max-w-7xl space-y-6">
+          <div className="h-8 w-56 animate-pulse rounded-lg bg-slate-200" />
 
           <div className="grid gap-4 sm:grid-cols-3">
-            <div className="h-28 rounded-2xl bg-slate-200" />
-            <div className="h-28 rounded-2xl bg-slate-200" />
-            <div className="h-28 rounded-2xl bg-slate-200" />
+            {[1, 2, 3].map((item) => (
+              <div
+                key={item}
+                className="h-32 animate-pulse rounded-2xl bg-slate-200"
+              />
+            ))}
           </div>
 
-          <div className="h-96 rounded-2xl bg-slate-200" />
+          <div className="h-96 animate-pulse rounded-2xl bg-slate-200" />
+
+          <p className="text-center text-sm text-slate-500">
+            Loading inventory adjustment data...
+          </p>
         </div>
       </main>
     );
   }
 
+  /* =======================================================
+     ACCESS DENIED
+  ======================================================= */
+
   if (!canViewInventory) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 p-5">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
           <h1 className="text-xl font-bold text-slate-900">
             Access denied
           </h1>
 
-          <p className="mt-2 text-sm text-slate-500">
+          <p className="mt-3 text-sm leading-6 text-slate-500">
             You do not have inventory.view permission to view inventory
             adjustments.
           </p>
 
           <Link
             href="/dashboard/inventory"
-            className="mt-6 inline-flex rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+            className={`${buttonPrimary} mt-6`}
           >
             Back to inventory
           </Link>
@@ -1078,6 +1122,8 @@ export default function StockAdjustmentsPage() {
     );
   }
 
+  const quantityPreview = Number(form.quantityChange || 0);
+
   /* =======================================================
      PAGE
   ======================================================= */
@@ -1085,16 +1131,32 @@ export default function StockAdjustmentsPage() {
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-5 md:px-7 md:py-8">
       <div className="mx-auto max-w-7xl space-y-6">
-        {/* BACK LINK */}
 
-        <div>
+        {/* PAGE HEADER */}
+
+        <section className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-blue-700">
+              Inventory management
+            </p>
+
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              Stock adjustments
+            </h1>
+
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
+              Correct inventory quantities, select the exact warehouse
+              location, and review previous adjustments.
+            </p>
+          </div>
+
           <Link
             href="/dashboard/warehouses"
-            className="inline-flex rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50"
+            className={buttonSecondary}
           >
             Back to warehouse
           </Link>
-        </div>
+        </section>
 
         {/* ALERTS */}
 
@@ -1103,17 +1165,19 @@ export default function StockAdjustmentsPage() {
             role="alert"
             className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-4"
           >
-            <div>
+            <div className="min-w-0">
               <p className="text-sm font-bold text-red-800">
                 Unable to complete request
               </p>
-              <p className="mt-1 text-sm text-red-700">{error}</p>
+              <p className="mt-1 break-words text-sm leading-5 text-red-700">
+                {error}
+              </p>
             </div>
 
             <button
               type="button"
               onClick={() => setError("")}
-              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+              className="rounded-lg px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100"
             >
               Dismiss
             </button>
@@ -1125,17 +1189,19 @@ export default function StockAdjustmentsPage() {
             role="status"
             className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4"
           >
-            <div>
+            <div className="min-w-0">
               <p className="text-sm font-bold text-emerald-900">
                 Successfully completed
               </p>
-              <p className="mt-1 text-sm text-emerald-800">{message}</p>
+              <p className="mt-1 break-words text-sm leading-5 text-emerald-800">
+                {message}
+              </p>
             </div>
 
             <button
               type="button"
               onClick={() => setMessage("")}
-              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+              className="rounded-lg px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
             >
               Dismiss
             </button>
@@ -1168,17 +1234,15 @@ export default function StockAdjustmentsPage() {
 
         {/* ADJUSTMENT FORM */}
 
-        <section className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-100 px-5 py-5 sm:px-7">
-            <h2 className="text-lg font-bold text-slate-900">
-              Create stock adjustment
-            </h2>
-
-            <p className="mt-1 text-sm text-slate-500">
-              Choose a product, warehouse and bin, then enter the quantity
-              correction.
-            </p>
-          </div>
+        <section className={`${sectionClass} overflow-visible`}>
+          <SectionHeading
+            title="Create stock adjustment"
+            description="Complete the sections below to correct a product's stock quantity."
+          >
+            <span className="w-fit rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
+              Manual stock correction
+            </span>
+          </SectionHeading>
 
           {!canAdjust && (
             <div className="mx-5 mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:mx-7">
@@ -1186,7 +1250,7 @@ export default function StockAdjustmentsPage() {
                 View-only inventory access
               </p>
 
-              <p className="mt-1 text-sm text-amber-800">
+              <p className="mt-1 text-sm leading-5 text-amber-800">
                 You can view adjustment history, but you do not have
                 inventory.update permission to submit stock changes.
               </p>
@@ -1199,7 +1263,7 @@ export default function StockAdjustmentsPage() {
                 Warehouse access required
               </p>
 
-              <p className="mt-1 text-sm text-amber-800">
+              <p className="mt-1 text-sm leading-5 text-amber-800">
                 You have permission to adjust inventory, but you need
                 warehouses.view permission to select a warehouse, rack and
                 bin.
@@ -1209,14 +1273,24 @@ export default function StockAdjustmentsPage() {
 
           <form
             onSubmit={submitAdjustment}
-            className="space-y-7 p-5 sm:p-7"
+            className="space-y-8 p-5 sm:p-7"
           >
-            {/* PRODUCT */}
+            {/* PRODUCT SELECTION */}
 
-            <section>
-              <h3 className="mb-4 text-sm font-bold text-slate-900">
-                Product selection
-              </h3>
+            <section className="space-y-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                  Step 1
+                </p>
+
+                <h3 className="mt-1 text-base font-bold text-slate-900">
+                  Select product
+                </h3>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Search using the product name, SKU, barcode or brand.
+                </p>
+              </div>
 
               <div className="grid gap-5 md:grid-cols-2">
                 <div>
@@ -1229,34 +1303,57 @@ export default function StockAdjustmentsPage() {
                     onChange={(value) =>
                       updateDropdownField("productId", value)
                     }
-                    placeholder="Search by product name or SKU"
+                    placeholder="Search by product name, SKU or barcode"
                     disabled={!canSubmitAdjustment}
                   />
 
-                  <p className="mt-1.5 text-xs text-slate-400">
-                    {products.length.toLocaleString("en-US")} products loaded.
+                  <p className="mt-2 text-xs text-slate-400">
+                    {products.length.toLocaleString("en-US")} active products
+                    available.
                   </p>
                 </div>
 
-                {selectedProduct && (
+                {selectedProduct ? (
                   <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">
+                    <p className="text-xs font-bold uppercase tracking-wide text-blue-700">
                       Selected product
                     </p>
 
-                    <p className="mt-1 font-bold text-slate-900">
-                      {selectedProduct.name}
+                    <p className="mt-2 break-words font-bold text-slate-900">
+                      {selectedProduct.name || "Unnamed product"}
                     </p>
 
-                    <p className="mt-1 text-xs text-slate-600">
-                      SKU: {selectedProduct.sku || "N/A"}
-                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <div>
+                        <p className="text-xs text-slate-500">SKU</p>
+                        <p className="mt-1 break-words text-sm font-semibold text-slate-800">
+                          {selectedProduct.sku || "N/A"}
+                        </p>
+                      </div>
 
-                    {selectedProduct.brand && (
-                      <p className="mt-1 text-xs text-slate-600">
-                        Brand: {selectedProduct.brand}
-                      </p>
-                    )}
+                      <div>
+                        <p className="text-xs text-slate-500">Barcode</p>
+                        <p className="mt-1 break-words text-sm font-semibold text-slate-800">
+                          {selectedProduct.barcode || "N/A"}
+                        </p>
+                      </div>
+
+                      <div className="col-span-2">
+                        <p className="text-xs text-slate-500">Brand</p>
+                        <p className="mt-1 text-sm font-semibold text-slate-800">
+                          {selectedProduct.brand || "N/A"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex min-h-28 flex-col justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+                    <p className="text-sm font-semibold text-slate-700">
+                      No product selected
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      Select a product to see its details here.
+                    </p>
                   </div>
                 )}
               </div>
@@ -1264,17 +1361,21 @@ export default function StockAdjustmentsPage() {
 
             <div className="border-t border-slate-100" />
 
-            {/* WAREHOUSE */}
+            {/* WAREHOUSE SELECTION */}
 
-            <section>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <section className="space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Warehouse selection
+                  <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                    Step 2
+                  </p>
+
+                  <h3 className="mt-1 text-base font-bold text-slate-900">
+                    Select warehouse
                   </h3>
 
-                  <p className="mt-1 text-xs text-slate-500">
-                    Select an existing warehouse or create a new one.
+                  <p className="mt-1 text-sm text-slate-500">
+                    Choose where the stock quantity needs to be corrected.
                   </p>
                 </div>
 
@@ -1285,7 +1386,7 @@ export default function StockAdjustmentsPage() {
                       setWarehouseForm(initialWarehouseForm);
                       setModal("warehouse");
                     }}
-                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                    className={buttonSecondary}
                   >
                     Create warehouse
                   </button>
@@ -1307,17 +1408,22 @@ export default function StockAdjustmentsPage() {
                     disabled={!canSubmitAdjustment}
                   />
 
-                  <p className="mt-1.5 text-xs text-slate-400">
+                  <p className="mt-2 text-xs text-slate-400">
                     {activeWarehouses.length} active warehouses available.
                   </p>
 
                   {activeWarehouses.length === 0 && (
-                    <p className="mt-2 text-sm text-amber-700">
-                      No active warehouses are available.
-                      {canRegisterWarehouse
-                        ? " Create a warehouse to continue."
-                        : " Contact your administrator for warehouse access."}
-                    </p>
+                    <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                      <p className="text-sm font-semibold text-amber-900">
+                        No active warehouses available
+                      </p>
+
+                      <p className="mt-1 text-xs leading-5 text-amber-800">
+                        {canRegisterWarehouse
+                          ? "Create a warehouse to continue."
+                          : "Contact your administrator for warehouse access."}
+                      </p>
+                    </div>
                   )}
                 </div>
               ) : (
@@ -1338,21 +1444,25 @@ export default function StockAdjustmentsPage() {
 
             {/* RACK AND BIN */}
 
-            <section>
-              <div className="mb-4">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Rack and bin location
+            <section className="space-y-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                  Step 3
+                </p>
+
+                <h3 className="mt-1 text-base font-bold text-slate-900">
+                  Select stock location
                 </h3>
 
-                <p className="mt-1 text-xs text-slate-500">
-                  Choose the exact location where the stock correction will
+                <p className="mt-1 text-sm text-slate-500">
+                  Select the exact rack and bin where this adjustment should
                   be recorded.
                 </p>
               </div>
 
               {canViewWarehouses ? (
                 <>
-                  <div className="mb-4 flex flex-wrap gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {canRegisterLocation && (
                       <>
                         <button
@@ -1362,7 +1472,7 @@ export default function StockAdjustmentsPage() {
                             setRackForm(initialRackForm);
                             setModal("rack");
                           }}
-                          className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          className={buttonSecondary}
                         >
                           Create rack
                         </button>
@@ -1384,7 +1494,7 @@ export default function StockAdjustmentsPage() {
 
                             setModal("bin");
                           }}
-                          className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          className={buttonSecondary}
                         >
                           Create bin
                         </button>
@@ -1420,7 +1530,7 @@ export default function StockAdjustmentsPage() {
                       loading={binsLoading}
                     />
 
-                    <p className="mt-1.5 text-xs text-slate-400">
+                    <p className="mt-2 text-xs text-slate-400">
                       {binsLoading
                         ? "Loading active rack and bin locations."
                         : `${bins.length} active bins available.`}
@@ -1430,12 +1540,12 @@ export default function StockAdjustmentsPage() {
                   {form.warehouseId &&
                     !binsLoading &&
                     bins.length === 0 && (
-                      <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                         <p className="text-sm font-semibold text-amber-900">
                           No active bins found
                         </p>
 
-                        <p className="mt-1 text-sm text-amber-800">
+                        <p className="mt-1 text-sm leading-5 text-amber-800">
                           {canRegisterLocation
                             ? "Create a rack first, then create a bin inside that rack."
                             : "Contact your administrator to create a rack and bin for this warehouse."}
@@ -1444,12 +1554,12 @@ export default function StockAdjustmentsPage() {
                     )}
 
                   {selectedWarehouse && selectedBin && (
-                    <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                      <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
                         Selected stock location
                       </p>
 
-                      <p className="mt-1 font-bold text-emerald-950">
+                      <p className="mt-2 font-bold text-emerald-950">
                         {selectedWarehouse.name}
                       </p>
 
@@ -1477,13 +1587,24 @@ export default function StockAdjustmentsPage() {
 
             {/* QUANTITY */}
 
-            <section>
-              <h3 className="mb-4 text-sm font-bold text-slate-900">
-                Quantity correction
-              </h3>
+            <section className="space-y-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                  Step 4
+                </p>
+
+                <h3 className="mt-1 text-base font-bold text-slate-900">
+                  Enter quantity correction
+                </h3>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Use a positive number to add stock or a negative number to
+                  remove stock.
+                </p>
+              </div>
 
               <div className="grid gap-5 md:grid-cols-2">
-                <label className="text-sm">
+                <label className="block text-sm">
                   <span className={labelClass}>Quantity change *</span>
 
                   <input
@@ -1494,48 +1615,47 @@ export default function StockAdjustmentsPage() {
                     onChange={updateField}
                     disabled={!canSubmitAdjustment}
                     required
-                    placeholder="Example: 5 or -2"
+                    placeholder="Enter quantity, for example 5 or -2"
                     className={inputClass}
                   />
 
-                  <span className="mt-1.5 block text-xs text-slate-400">
-                    Positive number adds stock. Negative number removes
-                    stock.
+                  <span className="mt-2 block text-xs leading-5 text-slate-400">
+                    Enter a whole number. Zero is not allowed.
                   </span>
                 </label>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
                     Adjustment preview
                   </p>
 
-                  {Number(form.quantityChange) > 0 ? (
+                  {quantityPreview > 0 ? (
                     <>
-                      <p className="mt-2 text-2xl font-bold text-emerald-700">
-                        +{Number(form.quantityChange).toLocaleString("en-US")}
+                      <p className="mt-3 text-3xl font-bold text-emerald-700">
+                        +{quantityPreview.toLocaleString("en-US")}
                       </p>
 
-                      <p className="mt-1 text-xs text-emerald-700">
-                        Stock quantity will increase.
-                      </p>
+                      <span className="mt-2 inline-flex rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+                        Stock will increase
+                      </span>
                     </>
-                  ) : Number(form.quantityChange) < 0 ? (
+                  ) : quantityPreview < 0 ? (
                     <>
-                      <p className="mt-2 text-2xl font-bold text-rose-700">
-                        {Number(form.quantityChange).toLocaleString("en-US")}
+                      <p className="mt-3 text-3xl font-bold text-rose-700">
+                        {quantityPreview.toLocaleString("en-US")}
                       </p>
 
-                      <p className="mt-1 text-xs text-rose-700">
-                        Stock quantity will decrease.
-                      </p>
+                      <span className="mt-2 inline-flex rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-800">
+                        Stock will decrease
+                      </span>
                     </>
                   ) : (
                     <>
-                      <p className="mt-2 text-2xl font-bold text-slate-400">
+                      <p className="mt-3 text-3xl font-bold text-slate-400">
                         0
                       </p>
 
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="mt-2 text-xs text-slate-500">
                         Enter a quantity to preview the correction.
                       </p>
                     </>
@@ -1546,15 +1666,25 @@ export default function StockAdjustmentsPage() {
 
             <div className="border-t border-slate-100" />
 
-            {/* REASON */}
+            {/* DOCUMENTATION */}
 
-            <section>
-              <h3 className="mb-4 text-sm font-bold text-slate-900">
-                Adjustment documentation
-              </h3>
+            <section className="space-y-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                  Step 5
+                </p>
+
+                <h3 className="mt-1 text-base font-bold text-slate-900">
+                  Adjustment documentation
+                </h3>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Record why this stock correction is required.
+                </p>
+              </div>
 
               <div className="grid gap-5">
-                <label className="text-sm">
+                <label className="block text-sm">
                   <span className={labelClass}>Reason *</span>
 
                   <textarea
@@ -1566,15 +1696,15 @@ export default function StockAdjustmentsPage() {
                     maxLength={2000}
                     rows={4}
                     placeholder="Explain why this stock adjustment is necessary..."
-                    className={`${inputClass} resize-y`}
+                    className={`${inputClass} min-h-28 resize-y`}
                   />
 
-                  <span className="mt-1.5 block text-right text-xs text-slate-400">
+                  <span className="mt-2 block text-right text-xs text-slate-400">
                     {form.reason.length}/2000 characters
                   </span>
                 </label>
 
-                <label className="text-sm">
+                <label className="block text-sm">
                   <span className={labelClass}>Reference (optional)</span>
 
                   <input
@@ -1583,105 +1713,111 @@ export default function StockAdjustmentsPage() {
                     onChange={updateField}
                     disabled={!canSubmitAdjustment}
                     maxLength={150}
-                    placeholder="Stock count or document reference"
+                    placeholder="Stock count number or document reference"
                     className={inputClass}
                   />
+
+                  <span className="mt-2 block text-xs text-slate-400">
+                    Add a document or stock count reference if available.
+                  </span>
                 </label>
               </div>
             </section>
 
             {/* SUBMIT */}
 
-{canAdjust && (
-  <div className="flex flex-col-reverse justify-between gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center">
-    <p className="max-w-lg text-xs leading-5 text-slate-500">
-      Check the selected product, warehouse, bin and quantity before
-      submitting. Submitted adjustments are recorded in the history.
-    </p>
+            {canAdjust && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                <p className="text-sm font-semibold text-slate-800">
+                  Review before submitting
+                </p>
 
-    <div className="flex flex-wrap gap-3">
-      <button
-        type="button"
-        onClick={resetForm}
-        disabled={saving}
-        className="flex-1 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:flex-none"
-      >
-        Reset form
-      </button>
+                <p className="mt-1 text-xs leading-5 text-slate-500">
+                  Verify the product, warehouse, bin, quantity and reason.
+                  Submitted adjustments will be recorded in the adjustment
+                  history.
+                </p>
 
-      <button
-        type="submit"
-        disabled={
-          saving ||
-          binsLoading ||
-          !form.productId ||
-          !form.warehouseId ||
-          !form.binId ||
-          !form.reason.trim() ||
-          !form.quantityChange ||
-          !Number.isInteger(Number(form.quantityChange)) ||
-          Number(form.quantityChange) === 0
-        }
-        className="flex-1 rounded-xl bg-blue-700 px-6 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 sm:flex-none"
-      >
-        {saving ? "Saving adjustment..." : "Submit adjustment"}
-      </button>
-    </div>
-  </div>
-)}
+                <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    disabled={saving}
+                    className={buttonSecondary}
+                  >
+                    Reset form
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={
+                      saving ||
+                      binsLoading ||
+                      !form.productId ||
+                      !form.warehouseId ||
+                      !form.binId ||
+                      !form.reason.trim() ||
+                      !form.quantityChange ||
+                      !Number.isInteger(Number(form.quantityChange)) ||
+                      Number(form.quantityChange) === 0
+                    }
+                    className={buttonPrimary}
+                  >
+                    {saving ? "Saving adjustment..." : "Submit adjustment"}
+                  </button>
+                </div>
+              </div>
+            )}
           </form>
         </section>
 
         {/* ADJUSTMENT HISTORY */}
 
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:px-7">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Adjustment history
-              </h2>
-
-              <p className="mt-1 text-sm text-slate-500">
-                Previously recorded stock adjustments.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
-                {totalAdjustments} records
+        <section className={sectionClass}>
+          <SectionHeading
+            title="Adjustment history"
+            description="Review previously recorded stock corrections and their details."
+          >
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-600">
+                {totalAdjustments.toLocaleString("en-US")} records
               </span>
 
               <button
                 type="button"
                 onClick={loadHistory}
                 disabled={historyLoading}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className={buttonSecondary}
               >
-                {historyLoading ? "Refreshing..." : "Refresh"}
+                {historyLoading ? "Refreshing..." : "Refresh history"}
               </button>
             </div>
-          </div>
+          </SectionHeading>
 
           {historyLoading && adjustments.length === 0 ? (
             <div className="space-y-3 p-5">
               {[1, 2, 3].map((item) => (
                 <div
                   key={item}
-                  className="h-16 animate-pulse rounded-xl bg-slate-100"
+                  className="h-20 animate-pulse rounded-xl bg-slate-100"
                 />
               ))}
             </div>
           ) : adjustments.length > 0 ? (
             <>
+              {/* MOBILE HISTORY */}
+
               <div className="space-y-3 p-4 lg:hidden">
                 {adjustments.map((item) => (
                   <article
                     key={item.id}
-                    className="rounded-xl border border-slate-200 p-4"
+                    className="rounded-xl border border-slate-200 bg-white p-4 transition hover:border-slate-300"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-xs text-slate-400">Product</p>
+                        <p className="text-xs font-medium text-slate-400">
+                          Product
+                        </p>
 
                         <p className="mt-1 break-words font-bold text-slate-900">
                           {item.product_name || "Unknown product"}
@@ -1695,38 +1831,38 @@ export default function StockAdjustmentsPage() {
                       <AdjustmentAmount value={item.quantity_change} />
                     </div>
 
-                    <div className="mt-4 grid grid-cols-2 gap-4">
+                    <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-slate-100 pt-4">
                       <div>
                         <p className="text-xs text-slate-400">Date</p>
-                        <p className="mt-1 text-sm text-slate-700">
+                        <p className="mt-1 text-sm leading-5 text-slate-700">
                           {formatDate(item.created_at)}
                         </p>
                       </div>
 
                       <div>
                         <p className="text-xs text-slate-400">Warehouse</p>
-                        <p className="mt-1 text-sm text-slate-700">
+                        <p className="mt-1 break-words text-sm text-slate-700">
                           {item.warehouse_name || "N/A"}
                         </p>
                       </div>
 
                       <div>
-                        <p className="text-xs text-slate-400">Before</p>
+                        <p className="text-xs text-slate-400">Quantity before</p>
                         <p className="mt-1 font-semibold text-slate-800">
                           {item.quantity_before}
                         </p>
                       </div>
 
                       <div>
-                        <p className="text-xs text-slate-400">After</p>
-                        <p className="mt-1 font-semibold text-slate-800">
+                        <p className="text-xs text-slate-400">Quantity after</p>
+                        <p className="mt-1 font-bold text-slate-900">
                           {item.quantity_after}
                         </p>
                       </div>
 
                       <div>
                         <p className="text-xs text-slate-400">Adjusted by</p>
-                        <p className="mt-1 text-sm text-slate-700">
+                        <p className="mt-1 break-words text-sm text-slate-700">
                           {item.created_by_name || "System"}
                         </p>
                       </div>
@@ -1744,7 +1880,7 @@ export default function StockAdjustmentsPage() {
                         Reason / Notes
                       </p>
 
-                      <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700">
+                      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">
                         {item.notes || "No reason recorded"}
                       </p>
                     </div>
@@ -1752,17 +1888,25 @@ export default function StockAdjustmentsPage() {
                 ))}
               </div>
 
+              {/* DESKTOP HISTORY */}
+
               <div className="hidden overflow-x-auto lg:block">
-                <table className="w-full min-w-[1050px] text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <table className="w-full min-w-[1100px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-500">
                     <tr>
-                      <th className="px-5 py-4">Date</th>
+                      <th className="whitespace-nowrap px-5 py-4">Date</th>
                       <th className="px-5 py-4">SKU</th>
                       <th className="px-5 py-4">Product</th>
                       <th className="px-5 py-4">Warehouse</th>
-                      <th className="px-5 py-4 text-right">Change</th>
-                      <th className="px-5 py-4 text-right">Before</th>
-                      <th className="px-5 py-4 text-right">After</th>
+                      <th className="whitespace-nowrap px-5 py-4 text-right">
+                        Change
+                      </th>
+                      <th className="whitespace-nowrap px-5 py-4 text-right">
+                        Before
+                      </th>
+                      <th className="whitespace-nowrap px-5 py-4 text-right">
+                        After
+                      </th>
                       <th className="px-5 py-4">User</th>
                       <th className="px-5 py-4">Reason / Notes</th>
                     </tr>
@@ -1770,7 +1914,10 @@ export default function StockAdjustmentsPage() {
 
                   <tbody className="divide-y divide-slate-100">
                     {adjustments.map((item) => (
-                      <tr key={item.id} className="hover:bg-slate-50">
+                      <tr
+                        key={item.id}
+                        className="transition hover:bg-slate-50"
+                      >
                         <td className="whitespace-nowrap px-5 py-4 text-slate-600">
                           {formatDate(item.created_at)}
                         </td>
@@ -1779,8 +1926,10 @@ export default function StockAdjustmentsPage() {
                           {item.sku || "N/A"}
                         </td>
 
-                        <td className="px-5 py-4 font-medium text-slate-800">
-                          {item.product_name || "Unknown product"}
+                        <td className="max-w-xs px-5 py-4 font-medium text-slate-800">
+                          <p className="break-words">
+                            {item.product_name || "Unknown product"}
+                          </p>
                         </td>
 
                         <td className="px-5 py-4 text-slate-600">
@@ -1788,9 +1937,7 @@ export default function StockAdjustmentsPage() {
                         </td>
 
                         <td className="px-5 py-4 text-right">
-                          <AdjustmentAmount
-                            value={item.quantity_change}
-                          />
+                          <AdjustmentAmount value={item.quantity_change} />
                         </td>
 
                         <td className="px-5 py-4 text-right text-slate-600">
@@ -1806,13 +1953,13 @@ export default function StockAdjustmentsPage() {
                         </td>
 
                         <td className="max-w-xs whitespace-normal px-5 py-4">
-                          <p className="break-words text-slate-700">
+                          <p className="break-words leading-5 text-slate-700">
                             {item.notes || "No reason recorded"}
                           </p>
 
                           {item.reference && (
-                            <p className="mt-1 break-words text-xs text-slate-400">
-                              Ref: {item.reference}
+                            <p className="mt-2 break-words text-xs text-slate-400">
+                              Reference: {item.reference}
                             </p>
                           )}
                         </td>
@@ -1831,7 +1978,8 @@ export default function StockAdjustmentsPage() {
 
           <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3">
             <p className="text-xs text-slate-500">
-              Showing {adjustments.length} loaded adjustment records.
+              Showing {adjustments.length.toLocaleString("en-US")} loaded
+              adjustment records.
             </p>
           </div>
         </section>
@@ -1842,10 +1990,10 @@ export default function StockAdjustmentsPage() {
       {modal === "warehouse" && canRegisterWarehouse && (
         <Modal
           title="Create new warehouse"
-          description="Register a new warehouse location."
+          description="Register a new warehouse for inventory management."
           onClose={() => setModal("")}
         >
-          <form onSubmit={createWarehouse} className="space-y-4">
+          <form onSubmit={createWarehouse} className="space-y-5">
             <label className="block text-sm">
               <span className={labelClass}>Warehouse name *</span>
 
@@ -1880,11 +2028,11 @@ export default function StockAdjustmentsPage() {
               />
             </label>
 
-            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+            <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => setModal("")}
-                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className={buttonSecondary}
               >
                 Cancel
               </button>
@@ -1892,7 +2040,7 @@ export default function StockAdjustmentsPage() {
               <button
                 type="submit"
                 disabled={creating}
-                className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                className={buttonPrimary}
               >
                 {creating ? "Creating..." : "Create warehouse"}
               </button>
@@ -1911,7 +2059,7 @@ export default function StockAdjustmentsPage() {
           }.`}
           onClose={() => setModal("")}
         >
-          <form onSubmit={createRack} className="space-y-4">
+          <form onSubmit={createRack} className="space-y-5">
             <label className="block text-sm">
               <span className={labelClass}>Rack name *</span>
 
@@ -1946,11 +2094,11 @@ export default function StockAdjustmentsPage() {
               />
             </label>
 
-            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+            <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => setModal("")}
-                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className={buttonSecondary}
               >
                 Cancel
               </button>
@@ -1958,7 +2106,7 @@ export default function StockAdjustmentsPage() {
               <button
                 type="submit"
                 disabled={creating}
-                className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                className={buttonPrimary}
               >
                 {creating ? "Creating..." : "Create rack"}
               </button>
@@ -1977,7 +2125,7 @@ export default function StockAdjustmentsPage() {
           }.`}
           onClose={() => setModal("")}
         >
-          <form onSubmit={createBin} className="space-y-4">
+          <form onSubmit={createBin} className="space-y-5">
             <label className="block text-sm">
               <span className={labelClass}>Select rack *</span>
 
@@ -2002,7 +2150,7 @@ export default function StockAdjustmentsPage() {
               </select>
 
               {racks.length === 0 && (
-                <span className="mt-1.5 block text-xs text-amber-700">
+                <span className="mt-2 block text-xs leading-5 text-amber-700">
                   Create a rack in this warehouse before creating a bin.
                 </span>
               )}
@@ -2042,11 +2190,11 @@ export default function StockAdjustmentsPage() {
               />
             </label>
 
-            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+            <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => setModal("")}
-                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className={buttonSecondary}
               >
                 Cancel
               </button>
@@ -2058,7 +2206,7 @@ export default function StockAdjustmentsPage() {
                   racks.length === 0 ||
                   !binForm.rackId
                 }
-                className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                className={buttonPrimary}
               >
                 {creating ? "Creating..." : "Create bin"}
               </button>

@@ -715,39 +715,7 @@ export default function PurchaseInvoiceReportPage() {
           </div>
         </section>
 
-        {/* TOTALS */}
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {Object.entries(totals).length ? (
-            Object.entries(totals).map(([currency, values]) => (
-              <div
-                key={currency}
-                className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm"
-              >
-                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                  {currency} · Current page totals
-                </p>
-
-                <p className="mt-2 text-lg font-bold">
-                  {money(values.grandTotal, currency)}
-                </p>
-
-                <div className="mt-2 flex justify-between text-xs text-gray-500">
-                  <span>
-                    Paid: {money(values.paid, currency)}
-                  </span>
-
-                  <span>
-                    Due: {money(values.outstanding, currency)}
-                  </span>
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-500 sm:col-span-3">
-              Totals will appear when invoices are loaded.
-            </div>
-          )}
-        </section>
+        
 
         {/* PURCHASE INVOICE TABLE */}
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">

@@ -746,51 +746,6 @@ export default function PurchaseReturnsReportPage() {
           </div>
         </section>
 
-        {/* Summary cards */}
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-              Total returns
-            </p>
-
-            <p className="mt-2 text-2xl font-bold">
-              {Number(summary.total_returns || 0).toLocaleString()}
-            </p>
-
-            <p className="mt-1 text-xs text-gray-500">
-              Based on selected filters
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-              Total return quantity
-            </p>
-
-            <p className="mt-2 text-2xl font-bold">
-              {Number(summary.total_quantity || 0).toLocaleString()}
-            </p>
-
-            <p className="mt-1 text-xs text-gray-500">
-              Returned product units
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-              Total return value
-            </p>
-
-            <p className="mt-2 text-2xl font-bold">
-              {money(summary.total_return_value, "USD")}
-            </p>
-
-            <p className="mt-1 text-xs text-gray-500">
-              Combined value across currencies, if any
-            </p>
-          </div>
-        </section>
-
         {/* Report table */}
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3">

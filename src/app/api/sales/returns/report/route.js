@@ -4,63 +4,232 @@ import { NextResponse } from "next/server";
 import pool from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 
+/* =========================================================
+   RESPONSE HELPERS
+========================================================= */
+
 function errorResponse(message, status = 400) {
   return NextResponse.json(
-    { success: false, message },
+    {
+      success: false,
+      message,
+    },
     { status }
   );
 }
 
+/**
+ * Supports both:
+ * 1. Your database wrapper: { rows: [...] }
+ * 2. mysql2/promise: [rows, fields]
+ * 3. A direct array of rows.
+ */
+function getRows(result) {
+  if (Array.isArray(result?.rows)) {
+    return result.rows;
+  }
+
+  if (
+    Array.isArray(result) &&
+    Array.isArray(result[0])
+  ) {
+    return result[0];
+  }
+
+  if (Array.isArray(result)) {
+    return result;
+  }
+
+  return [];
+}
+
+function getFirstRow(result) {
+  return getRows(result)[0] || null;
+}
+
+
 function validDate(value) {
-  if (!value) return false;
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+
+  const date = new Date(Date.UTC(year, month - 1, day));
 
   return (
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    !Number.isNaN(new Date(`${value}T00:00:00`).getTime())
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
   );
 }
 
+function toNumber(value) {
+  const number = Number(value || 0);
+  return Number.isFinite(number) ? number : 0;
+}
+
+/* =========================================================
+   REPORT FILTER BUILDER
+
+   Keeps aliases and parameter ordering consistent between
+   the count, summary and history queries.
+========================================================= */
+
+function buildReportFilters({
+  search,
+  from,
+  to,
+  status,
+  returnAlias = "sr",
+  saleAlias = "s",
+}) {
+  const conditions = ["1 = 1"];
+  const values = [];
+
+  if (from) {
+    conditions.push(
+      `DATE(${returnAlias}.return_date) >= ?`
+    );
+
+    values.push(from);
+  }
+
+  if (to) {
+    conditions.push(
+      `DATE(${returnAlias}.return_date) <= ?`
+    );
+
+    values.push(to);
+  }
+
+  if (status) {
+    conditions.push(
+      `UPPER(${returnAlias}.status) = ?`
+    );
+
+    values.push(status);
+  }
+
+  if (search) {
+    const term = `%${search}%`;
+
+    conditions.push(`
+      (
+        ${returnAlias}.return_number LIKE ?
+        OR ${saleAlias}.invoice_number LIKE ?
+        OR ${saleAlias}.customer_name LIKE ?
+        OR ${saleAlias}.customer_phone LIKE ?
+        OR ${returnAlias}.reason LIKE ?
+        OR ${returnAlias}.refund_method LIKE ?
+
+        OR EXISTS (
+          SELECT 1
+          FROM sales_return_items search_sri
+
+          LEFT JOIN inventory_products search_p
+            ON search_p.id = search_sri.product_id
+
+          WHERE search_sri.return_id = ${returnAlias}.id
+
+          AND (
+            search_p.name LIKE ?
+            OR search_p.sku LIKE ?
+            OR search_p.barcode LIKE ?
+          )
+        )
+      )
+    `);
+
+    values.push(
+      term,
+      term,
+      term,
+      term,
+      term,
+      term,
+      term,
+      term,
+      term
+    );
+  }
+
+  return {
+    whereSQL: `WHERE ${conditions.join(" AND ")}`,
+    values,
+  };
+}
+
+/* =========================================================
+   GET SALES RETURNS REPORT
+========================================================= */
+
 export async function GET(request) {
   try {
-    // --------------------------------------------------
-    // SALES VIEW PERMISSION
-    // --------------------------------------------------
+    /* -----------------------------------------------------
+       SALES VIEW PERMISSION
+    ----------------------------------------------------- */
 
-    const permission = await requirePermission("sales", "view");
+    const permission = await requirePermission(
+      "sales",
+      "view"
+    );
 
     if (permission.response) {
       return permission.response;
     }
 
+    /* -----------------------------------------------------
+       REQUEST PARAMETERS
+    ----------------------------------------------------- */
+
     const { searchParams } = new URL(request.url);
 
     const returnId = searchParams.get("returnId");
-    const search = String(searchParams.get("search") || "").trim();
-    const from = String(searchParams.get("from") || "").trim();
-    const to = String(searchParams.get("to") || "").trim();
 
-    const status = String(searchParams.get("status") || "")
+    const search = String(
+      searchParams.get("search") || ""
+    ).trim();
+
+    const from = String(
+      searchParams.get("from") || ""
+    ).trim();
+
+    const to = String(
+      searchParams.get("to") || ""
+    ).trim();
+
+    const status = String(
+      searchParams.get("status") || ""
+    )
       .trim()
       .toUpperCase();
 
-    const pageValue = Number(searchParams.get("page") || 1);
-    const limitValue = Number(searchParams.get("limit") || 25);
+    const requestedPage = Number(
+      searchParams.get("page") || 1
+    );
+
+    const requestedLimit = Number(
+      searchParams.get("limit") || 25
+    );
 
     const page =
-      Number.isSafeInteger(pageValue) && pageValue > 0
-        ? pageValue
+      Number.isSafeInteger(requestedPage) &&
+      requestedPage > 0
+        ? requestedPage
         : 1;
 
     const limit =
-      Number.isSafeInteger(limitValue) && limitValue > 0
-        ? Math.min(limitValue, 100)
+      Number.isSafeInteger(requestedLimit) &&
+      requestedLimit > 0
+        ? Math.min(requestedLimit, 100)
         : 25;
 
     const offset = (page - 1) * limit;
 
-    // --------------------------------------------------
-    // VALIDATE DATES
-    // --------------------------------------------------
+    /* -----------------------------------------------------
+       VALIDATE DATE RANGE
+    ----------------------------------------------------- */
 
     if (from && !validDate(from)) {
       return errorResponse("Invalid from date.");
@@ -76,84 +245,33 @@ export async function GET(request) {
       );
     }
 
-    // --------------------------------------------------
-    // REPORT FILTERS
-    // --------------------------------------------------
+    /* =====================================================
+       INDIVIDUAL RETURN DETAILS
 
-    const conditions = ["1 = 1"];
-    const values = [];
+       Called by:
+       /api/sales/returns/report?returnId=123
 
-    if (from) {
-      conditions.push("DATE(sr.return_date) >= ?");
-      values.push(from);
-    }
-
-    if (to) {
-      conditions.push("DATE(sr.return_date) <= ?");
-      values.push(to);
-    }
-
-    if (status) {
-      conditions.push("UPPER(sr.status) = ?");
-      values.push(status);
-    }
-
-    // Search return, invoice, customer, product, SKU and barcode.
-    if (search) {
-      const term = `%${search}%`;
-
-      conditions.push(`
-        (
-          sr.return_number LIKE ?
-          OR s.invoice_number LIKE ?
-          OR s.customer_name LIKE ?
-          OR s.customer_phone LIKE ?
-          OR sr.reason LIKE ?
-          OR sr.refund_method LIKE ?
-
-          OR EXISTS (
-            SELECT 1
-            FROM sales_return_items search_sri
-
-            INNER JOIN inventory_products search_p
-              ON search_p.id = search_sri.product_id
-
-            WHERE search_sri.return_id = sr.id
-
-              AND (
-                search_p.name LIKE ?
-                OR search_p.sku LIKE ?
-                OR search_p.barcode LIKE ?
-              )
-          )
-        )
-      `);
-
-      values.push(
-        term,
-        term,
-        term,
-        term,
-        term,
-        term,
-        term,
-        term,
-        term
-      );
-    }
-
-    const whereSQL = `WHERE ${conditions.join(" AND ")}`;
-
-    // --------------------------------------------------
-    // INDIVIDUAL RETURN DETAILS
-    // --------------------------------------------------
+       Returns:
+       {
+         success: true,
+         return: {...},
+         items: [...]
+       }
+    ===================================================== */
 
     if (returnId !== null) {
       const id = Number(returnId);
 
-      if (!Number.isSafeInteger(id) || id <= 0) {
+      if (
+        !Number.isSafeInteger(id) ||
+        id <= 0
+      ) {
         return errorResponse("Invalid return ID.");
       }
+
+      /* ---------------------------------------------------
+         RETURN HEADER + ORIGINAL INVOICE + CUSTOMER
+      --------------------------------------------------- */
 
       const headerResult = await pool.query(
         `
@@ -176,14 +294,16 @@ export async function GET(request) {
             s.customer_name,
             s.customer_phone,
             s.customer_email,
-            s.currency,
+
+            COALESCE(s.currency, 'USD') AS currency,
+
             s.subtotal AS invoice_subtotal,
             s.discount_total AS invoice_discount,
             s.grand_total AS invoice_grand_total
 
           FROM sales_returns sr
 
-          INNER JOIN inventory_sales s
+          LEFT JOIN inventory_sales s
             ON s.id = sr.sale_id
 
           WHERE sr.id = ?
@@ -193,20 +313,28 @@ export async function GET(request) {
         [id]
       );
 
-      const returnRecord = headerResult.rows[0];
+      const returnRecord = getFirstRow(headerResult);
 
       if (!returnRecord) {
-        return errorResponse("Return record not found.", 404);
+        return errorResponse(
+          "Return record not found.",
+          404
+        );
       }
 
-      // --------------------------------------------------
-      // RETURN ITEMS INCLUDING BARCODE
-      // --------------------------------------------------
+      /* ---------------------------------------------------
+         RETURNED PRODUCT LINES
+
+         LEFT JOIN ensures a return item is not omitted
+         just because its product or location record is
+         unavailable.
+      --------------------------------------------------- */
 
       const itemsResult = await pool.query(
         `
           SELECT
             sri.id,
+            sri.return_id,
             sri.sale_item_id,
             sri.product_id,
 
@@ -219,6 +347,7 @@ export async function GET(request) {
 
             sri.bin_id,
             b.code AS bin_code,
+
             r.code AS rack_code,
 
             sri.quantity,
@@ -228,7 +357,7 @@ export async function GET(request) {
 
           FROM sales_return_items sri
 
-          INNER JOIN inventory_products p
+          LEFT JOIN inventory_products p
             ON p.id = sri.product_id
 
           LEFT JOIN warehouses w
@@ -247,24 +376,69 @@ export async function GET(request) {
         [id]
       );
 
+      const items = getRows(itemsResult).map((item) => ({
+        ...item,
+
+        product_name:
+          item.product_name || "Product unavailable",
+
+        sku: item.sku || "",
+        barcode: item.barcode || "",
+
+        quantity: toNumber(item.quantity),
+        unit_price: toNumber(item.unit_price),
+        discount_amount: toNumber(
+          item.discount_amount
+        ),
+        line_total: toNumber(item.line_total),
+      }));
+
+      /* ---------------------------------------------------
+         RETURN DETAIL RESPONSE
+      --------------------------------------------------- */
+
       return NextResponse.json({
         success: true,
-        return: returnRecord,
-        items: itemsResult.rows || [],
+
+        return: {
+          ...returnRecord,
+
+          refund_total: toNumber(
+            returnRecord.refund_total
+          ),
+
+          currency: returnRecord.currency || "USD",
+        },
+
+        items,
       });
     }
 
-    // --------------------------------------------------
-    // TOTAL RETURN COUNT
-    // --------------------------------------------------
+    /* =====================================================
+       RETURNS REPORT
+    ===================================================== */
+
+    const filters = buildReportFilters({
+      search,
+      from,
+      to,
+      status,
+    });
+
+    const { whereSQL, values } = filters;
+
+    /* -----------------------------------------------------
+       TOTAL RECORD COUNT
+    ----------------------------------------------------- */
 
     const countResult = await pool.query(
       `
-        SELECT COUNT(*) AS total
+        SELECT
+          COUNT(*) AS total
 
         FROM sales_returns sr
 
-        INNER JOIN inventory_sales s
+        LEFT JOIN inventory_sales s
           ON s.id = sr.sale_id
 
         ${whereSQL}
@@ -272,13 +446,25 @@ export async function GET(request) {
       values
     );
 
-    // --------------------------------------------------
-    // REPORT SUMMARY
-    // --------------------------------------------------
+    const total = toNumber(
+      getFirstRow(countResult)?.total
+    );
 
-    const summaryWhereSQL = whereSQL
-      .replaceAll("sr.", "summary_sr.")
-      .replaceAll("s.", "summary_s.");
+    /* -----------------------------------------------------
+       REPORT SUMMARY
+
+       The quantity query uses its own aliases and
+       matching filter parameters.
+    ----------------------------------------------------- */
+
+    const quantityFilters = buildReportFilters({
+      search,
+      from,
+      to,
+      status,
+      returnAlias: "quantity_sr",
+      saleAlias: "quantity_s",
+    });
 
     const summaryResult = await pool.query(
       `
@@ -296,30 +482,37 @@ export async function GET(request) {
 
               FROM sales_return_items sri
 
-              INNER JOIN sales_returns summary_sr
-                ON summary_sr.id = sri.return_id
+              INNER JOIN sales_returns quantity_sr
+                ON quantity_sr.id = sri.return_id
 
-              INNER JOIN inventory_sales summary_s
-                ON summary_s.id = summary_sr.sale_id
+              LEFT JOIN inventory_sales quantity_s
+                ON quantity_s.id = quantity_sr.sale_id
 
-              ${summaryWhereSQL}
+              ${quantityFilters.whereSQL}
             ),
             0
           ) AS total_quantity
 
         FROM sales_returns sr
 
-        INNER JOIN inventory_sales s
+        LEFT JOIN inventory_sales s
           ON s.id = sr.sale_id
 
         ${whereSQL}
       `,
-      [...values, ...values]
+      [
+        ...values,
+        ...quantityFilters.values,
+      ]
     );
 
-    // --------------------------------------------------
-    // RETURN HISTORY
-    // --------------------------------------------------
+    const summary = getFirstRow(summaryResult) || {};
+
+    /* -----------------------------------------------------
+       RETURN HISTORY
+
+       Includes the summary fields required by the report.
+    ----------------------------------------------------- */
 
     const historyResult = await pool.query(
       `
@@ -337,7 +530,8 @@ export async function GET(request) {
           s.invoice_number,
           s.customer_name,
           s.customer_phone,
-          s.currency,
+
+          COALESCE(s.currency, 'USD') AS currency,
 
           (
             SELECT COUNT(*)
@@ -348,7 +542,10 @@ export async function GET(request) {
           ) AS item_count,
 
           (
-            SELECT COALESCE(SUM(sri.quantity), 0)
+            SELECT COALESCE(
+              SUM(sri.quantity),
+              0
+            )
 
             FROM sales_return_items sri
 
@@ -357,39 +554,60 @@ export async function GET(request) {
 
         FROM sales_returns sr
 
-        INNER JOIN inventory_sales s
+        LEFT JOIN inventory_sales s
           ON s.id = sr.sale_id
 
         ${whereSQL}
 
-        ORDER BY sr.return_date DESC, sr.id DESC
+        ORDER BY
+          sr.return_date DESC,
+          sr.id DESC
 
         LIMIT ? OFFSET ?
       `,
       [...values, limit, offset]
     );
 
-    // --------------------------------------------------
-    // RESPONSE
-    // --------------------------------------------------
+    const returns = getRows(historyResult).map(
+      (record) => ({
+        ...record,
 
-    const total = Number(countResult.rows[0]?.total || 0);
-    const summary = summaryResult.rows[0] || {};
+        refund_total: toNumber(
+          record.refund_total
+        ),
+
+        item_count: toNumber(
+          record.item_count
+        ),
+
+        total_quantity: toNumber(
+          record.total_quantity
+        ),
+
+        currency: record.currency || "USD",
+      })
+    );
+
+    /* -----------------------------------------------------
+       FINAL RESPONSE
+    ----------------------------------------------------- */
 
     return NextResponse.json({
       success: true,
 
-      returns: historyResult.rows || [],
+      returns,
 
       summary: {
-        total_returns: Number(summary.total_returns || 0),
-
-        total_return_value: Number(
-          summary.total_return_value || 0
+        total_returns: toNumber(
+          summary.total_returns
         ),
 
-        total_quantity: Number(
-          summary.total_quantity || 0
+        total_return_value: toNumber(
+          summary.total_return_value
+        ),
+
+        total_quantity: toNumber(
+          summary.total_quantity
         ),
       },
 
@@ -401,10 +619,14 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("Sales returns report GET error:", error);
+    console.error(
+      "Sales returns report GET error:",
+      error
+    );
 
     return errorResponse(
-      "Unable to load sales returns report.",
+      error.message ||
+        "Unable to load sales returns report.",
       500
     );
   }

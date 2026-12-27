@@ -35,7 +35,8 @@ const emptyItem = {
   taxAmount: "0",
 };
 
-const emptyForm = {
+// Built fresh for every new or reset form, so the number is never reused.
+const createEmptyForm = () => ({
   invoiceNumber: `PUR-${Date.now()}`,
   supplierInvoiceNumber: "",
   vendorId: "",
@@ -48,7 +49,7 @@ const emptyForm = {
   inventoryAccountId: "",
   notes: "",
   items: [{ ...emptyItem }],
-};
+});
 
 const emptyPayment = {
   paymentDate: today(),
@@ -176,7 +177,6 @@ function Modal({ title, subtitle, onClose, children, footer }) {
     </div>
   );
 }
-
 
 function SearchableDropdown({
   label,
@@ -309,7 +309,6 @@ function SearchableDropdown({
   );
 }
 
-
 function ProductSelector({ products, value, onChange }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -347,7 +346,7 @@ function ProductSelector({ products, value, onChange }) {
   const filteredProducts = useMemo(() => {
     const term = query.trim().toLowerCase();
 
-    if (!term) return sortedProducts.slice(0, 100);
+    if (!term) return sortedProducts;
 
     return sortedProducts.filter((product) =>
       getSearchValues(product).some((item) =>
@@ -421,9 +420,12 @@ function ProductSelector({ products, value, onChange }) {
         <input
           ref={inputRef}
           type="text"
-          value={open ? query : selected
-            ? `${selected.name || "Unnamed Product"}${selected.sku ? ` (${selected.sku})` : ""}`
-            : query
+          value={
+            open
+              ? query
+              : selected
+                ? `${selected.name || "Unnamed Product"}${selected.sku ? ` (${selected.sku})` : ""}`
+                : query
           }
           onFocus={() => {
             setQuery("");
@@ -436,24 +438,8 @@ function ProductSelector({ products, value, onChange }) {
           onKeyDown={handleKeyDown}
           autoComplete="off"
           placeholder="Scan barcode or search product name / SKU..."
-          className={`${inputClass} pr-10`}
+          className={inputClass}
         />
-
-        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="19"
-            height="19"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M3 5v14M7 5v14M11 5v14M15 5v14M18 5v14M21 5v14" />
-          </svg>
-        </span>
       </div>
 
       {open && (
@@ -478,8 +464,8 @@ function ProductSelector({ products, value, onChange }) {
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => selectProduct(product)}
                   className={`block w-full rounded-lg px-3 py-3 text-left hover:bg-slate-50 ${String(value) === String(product.id)
-                      ? "bg-slate-100"
-                      : ""
+                    ? "bg-slate-100"
+                    : ""
                     }`}
                 >
                   <p className="text-sm font-semibold text-slate-800">
@@ -630,17 +616,17 @@ function SupplierSelector({ vendors, value, onChange }) {
 
 export default function PurchasesPage() {
   const [data, setData] = useState({
-  purchases: [],
-  vendors: [],
-  products: [],
-  warehouses: [],
-  bins: [],
-  accounts: [],
-  vendorProductPrices: [],
-  summary: {},
-});
+    purchases: [],
+    vendors: [],
+    products: [],
+    warehouses: [],
+    bins: [],
+    accounts: [],
+    vendorProductPrices: [],
+    summary: {},
+  });
 
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(createEmptyForm);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [permissions, setPermissions] = useState([]);
@@ -723,6 +709,7 @@ export default function PurchasesPage() {
 
     return [...map.values()];
   }, [data.bins, locationBins]);
+
   const load = useCallback(async () => {
     setLoading(true);
 
@@ -779,6 +766,7 @@ export default function PurchasesPage() {
       setLoading(false);
     }
   }, []);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -906,26 +894,26 @@ export default function PurchasesPage() {
   );
 
   const getVendorProductPrice = (vendorId, productId) => {
-  if (!vendorId || !productId) return null;
+    if (!vendorId || !productId) return null;
 
-  const matchingPrices = data.vendorProductPrices.filter(
-    (price) =>
-      String(price.vendor_id) === String(vendorId) &&
-      String(price.product_id) === String(productId) &&
-      Number(price.is_active) === 1
-  );
+    const matchingPrices = data.vendorProductPrices.filter(
+      (price) =>
+        String(price.vendor_id) === String(vendorId) &&
+        String(price.product_id) === String(productId) &&
+        Number(price.is_active) === 1
+    );
 
-  if (!matchingPrices.length) return null;
+    if (!matchingPrices.length) return null;
 
-  return matchingPrices.sort((a, b) => {
-    const dateA = new Date(a.effective_from || a.created_at || 0).getTime();
-    const dateB = new Date(b.effective_from || b.created_at || 0).getTime();
+    return matchingPrices.sort((a, b) => {
+      const dateA = new Date(a.effective_from || a.created_at || 0).getTime();
+      const dateB = new Date(b.effective_from || b.created_at || 0).getTime();
 
-    if (dateA !== dateB) return dateB - dateA;
+      if (dateA !== dateB) return dateB - dateA;
 
-    return Number(b.id || 0) - Number(a.id || 0);
-  })[0];
-};
+      return Number(b.id || 0) - Number(a.id || 0);
+    })[0];
+  };
 
   const vendorBlocked = Boolean(
     selectedVendor &&
@@ -1006,8 +994,6 @@ export default function PurchasesPage() {
   }, [data.accounts]);
 
   const totals = useMemo(() => {
-
-
     let subtotal = 0;
     let discount = 0;
     let tax = 0;
@@ -1061,26 +1047,26 @@ export default function PurchasesPage() {
   };
 
   const selectPurchaseProduct = (index, productId) => {
-  const vendorPrice = getVendorProductPrice(
-    form.vendorId,
-    productId
-  );
+    const vendorPrice = getVendorProductPrice(
+      form.vendorId,
+      productId
+    );
 
-  setForm((current) => ({
-    ...current,
-    items: current.items.map((item, i) =>
-      i === index
-        ? {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item, i) =>
+        i === index
+          ? {
             ...item,
             productId,
             unitCost: vendorPrice
               ? String(vendorPrice.purchase_price)
               : "",
           }
-        : item
-    ),
-  }));
-};
+          : item
+      ),
+    }));
+  };
 
   const addItem = () => {
     setForm((current) => ({
@@ -1099,12 +1085,7 @@ export default function PurchasesPage() {
   };
 
   const resetForm = () => {
-    setForm({
-      ...emptyForm,
-      invoiceNumber: `PUR-${Date.now()}`,
-      purchaseDate: today(),
-      items: [{ ...emptyItem }],
-    });
+    setForm(createEmptyForm());
   };
 
   const updateCreditTerms = (value) => {
@@ -1479,7 +1460,6 @@ export default function PurchasesPage() {
     setError("");
     setMessage("");
 
-    if (!form.invoiceNumber.trim()) return setError("Enter a purchase invoice number.");
     if (!form.vendorId) return setError("Please select a supplier.");
     if (vendorBlocked) {
       return setError(
@@ -1630,7 +1610,6 @@ export default function PurchasesPage() {
     }
 
     if (!paymentPurchase) return;
-    if (!paymentPurchase) return;
     if (!payment.paymentDate) return setError("Select a payment date.");
 
     if (!payment.amount || !validMoney(payment.amount) || Number(payment.amount) <= 0) {
@@ -1706,20 +1685,20 @@ export default function PurchasesPage() {
       <div className="mx-auto max-w-[1600px] space-y-5">
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-  <Link href="/dashboard" className={buttonSecondary}>
-    Back to Dashboard
-  </Link>
+          <Link href="/dashboard" className={buttonSecondary}>
+            Back to Dashboard
+          </Link>
 
-  {can("create") && (
-    <button
-      type="button"
-      onClick={openAddStock}
-      className={buttonPrimary}
-    >
-      + Add Stock
-    </button>
-  )}
-</div>
+          {can("create") && (
+            <button
+              type="button"
+              onClick={openAddStock}
+              className={buttonPrimary}
+            >
+              + Add Stock
+            </button>
+          )}
+        </div>
 
         {error && (
           <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
@@ -1758,9 +1737,6 @@ export default function PurchasesPage() {
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <Field label="Purchase Invoice Number">
-                    <input className={inputClass} value={form.invoiceNumber} onChange={(e) => updateForm("invoiceNumber", e.target.value)} />
-                  </Field>
                   <div>
                     <SearchableDropdown
                       label="Inventory Account"
@@ -1777,37 +1753,33 @@ export default function PurchasesPage() {
 
                   <div>
                     <SupplierSelector
-  vendors={data.vendors}
-  value={form.vendorId}
-  onChange={(value) => {
-    setForm((current) => ({
-      ...current,
-      vendorId: value,
-      items: current.items.map((item) => {
-        if (!item.productId) return item;
+                      vendors={data.vendors}
+                      value={form.vendorId}
+                      onChange={(value) => {
+                        setForm((current) => ({
+                          ...current,
+                          vendorId: value,
+                          items: current.items.map((item) => {
+                            if (!item.productId) return item;
 
-        const vendorPrice = getVendorProductPrice(
-          value,
-          item.productId
-        );
+                            const vendorPrice = getVendorProductPrice(
+                              value,
+                              item.productId
+                            );
 
-        return {
-          ...item,
-          unitCost: vendorPrice
-            ? String(vendorPrice.purchase_price)
-            : "",
-        };
-      }),
-    }));
+                            return {
+                              ...item,
+                              unitCost: vendorPrice
+                                ? String(vendorPrice.purchase_price)
+                                : "",
+                            };
+                          }),
+                        }));
 
-    setError("");
-  }}
-/>
+                        setError("");
+                      }}
+                    />
                   </div>
-
-                  <Field label="Supplier Invoice Number">
-                    <input className={inputClass} value={form.supplierInvoiceNumber} onChange={(e) => updateForm("supplierInvoiceNumber", e.target.value)} placeholder="Supplier invoice reference" />
-                  </Field>
 
                   <Field label="Warehouse">
                     <div className="flex gap-2">
@@ -1823,7 +1795,6 @@ export default function PurchasesPage() {
                           </option>
                         ))}
                       </select>
-
                     </div>
                   </Field>
 
@@ -1991,10 +1962,10 @@ export default function PurchasesPage() {
 
                         <div className="mb-4 grid gap-4 lg:grid-cols-2">
                           <ProductSelector
-  products={data.products}
-  value={item.productId}
-  onChange={(value) => selectPurchaseProduct(index, value)}
-/>
+                            products={data.products}
+                            value={item.productId}
+                            onChange={(value) => selectPurchaseProduct(index, value)}
+                          />
 
                           <div className="min-w-0">
                             <span className={labelClass}>Warehouse / Rack / Bin</span>
@@ -2159,778 +2130,663 @@ export default function PurchasesPage() {
             </div>
           </section>
         )}
+      </div>
 
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-end">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Purchase Invoices</h2>
-            <p className="mt-1 text-sm text-slate-500">Review purchase invoices, supplier balances and stock receipts.</p>
+      {/* Independent Add Stock popup */}
+      {popup === "add-stock" && (
+        <Modal
+          title="Add Stock"
+          subtitle="Add stock directly to a warehouse without creating a purchase invoice."
+          onClose={() => !stockSaving && setPopup("")}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setPopup("")}
+                disabled={stockSaving}
+                className={buttonSecondary}
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={saveAddedStock}
+                disabled={stockSaving}
+                className={buttonPrimary}
+              >
+                {stockSaving ? "Adding Stock..." : "Add Stock"}
+              </button>
+            </>
+          }
+        >
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+            <p className="text-sm font-semibold text-blue-900">
+              Quick Warehouse Stock Entry
+            </p>
+            <p className="mt-1 text-xs text-blue-700">
+              Select a product and destination warehouse, then enter the quantity to add.
+            </p>
           </div>
-          <div className="w-full sm:max-w-sm">
-            <label className={labelClass}>Search Purchases</label>
-            <input className={inputClass} placeholder="Invoice, supplier, warehouse or status..." value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
-        </div>
 
-        {loading && <p className="border-b border-slate-100 bg-slate-50 px-5 py-2 text-xs text-slate-500">Loading purchase records...</p>}
+          <ProductSelector
+            products={data.products}
+            value={stockForm.productId}
+            onChange={(value) =>
+              setStockForm((current) => ({
+                ...current,
+                productId: value,
+              }))
+            }
+          />
 
-        <div className="space-y-3 p-4 lg:hidden">
-          {filteredPurchases.length === 0 ? (
-            <EmptyState title="No purchase invoices found" description="Purchase invoices will appear here after you save them." />
-          ) : filteredPurchases.map((purchase) => (
-            <article key={purchase.id} className="rounded-lg border border-slate-200 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <button type="button" onClick={() => openDetails(purchase)} className="text-left font-bold text-slate-900 hover:underline">{purchase.invoice_number}</button>
-                <Status value={purchase.status} />
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
-                <div><p className="text-xs text-slate-400">Supplier</p><p className="mt-1 font-semibold">{purchase.vendor_name || "—"}</p></div>
-                <div><p className="text-xs text-slate-400">Date</p><p className="mt-1">{formatDate(purchase.purchase_date)}</p></div>
-                <div><p className="text-xs text-slate-400">Warehouse</p><p className="mt-1">{purchase.warehouse_name || "—"}</p></div>
-                <div><p className="text-xs text-slate-400">Payment Status</p><div className="mt-1"><Status value={purchase.payment_status} /></div></div>
-                <div><p className="text-xs text-slate-400">Total</p><p className="mt-1 font-bold">{money(purchase.grand_total, purchase.currency)}</p></div>
-                <div><p className="text-xs text-slate-400">Balance Due</p><p className="mt-1 font-bold text-amber-700">{money(purchase.balance_due, purchase.currency)}</p></div>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                <button type="button" onClick={() => openDetails(purchase)} className={buttonSecondary}>View Details</button>
-                {can("update") &&
-                  purchase.status === "CONFIRMED" &&
-                  Number(purchase.balance_due) > 0 && (
-                    <button type="button" onClick={() => openPayment(purchase)} className={buttonPrimary}>Record Payment</button>
-                  )}
-                {can("update") &&
-                  purchase.status === "CONFIRMED" &&
-                  Number(purchase.amount_paid) === 0 && (
-                    <button type="button" onClick={() => cancelPurchase(purchase)} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50">Cancel Purchase</button>
-                  )}
-              </div>
-            </article>
-          ))}
-        </div>
+          {stockForm.productId && (() => {
+            const product = data.products.find(
+              (item) => String(item.id) === String(stockForm.productId)
+            );
 
-        <div className="hidden overflow-x-auto lg:block">
-          <table className="w-full min-w-[1050px] text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Invoice</th>
-                <th className="px-4 py-3">Supplier</th>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Warehouse</th>
-                <th className="px-4 py-3">Total</th>
-                <th className="px-4 py-3">Balance</th>
-                <th className="px-4 py-3">Purchase Status</th>
-                <th className="px-4 py-3">Payment</th>
-                <th className="px-4 py-3">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredPurchases.length === 0 ? (
-                <tr><td colSpan={9}><EmptyState title="No purchase invoices found" description="Purchase invoices will appear here after you save them." /></td></tr>
-              ) : filteredPurchases.map((purchase) => (
-                <tr key={purchase.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3">
-                    <button type="button" onClick={() => openDetails(purchase)} className="font-bold text-slate-900 hover:underline">{purchase.invoice_number}</button>
-                    {purchase.supplier_invoice_number && <p className="mt-1 text-xs text-slate-400">Supplier ref: {purchase.supplier_invoice_number}</p>}
-                  </td>
-                  <td className="px-4 py-3">{purchase.vendor_name || "—"}</td>
-                  <td className="whitespace-nowrap px-4 py-3">{formatDate(purchase.purchase_date)}</td>
-                  <td className="px-4 py-3">{purchase.warehouse_name || "—"}</td>
-                  <td className="whitespace-nowrap px-4 py-3 font-semibold">{money(purchase.grand_total, purchase.currency)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 font-semibold text-amber-700">{money(purchase.balance_due, purchase.currency)}</td>
-                  <td className="px-4 py-3"><Status value={purchase.status} /></td>
-                  <td className="px-4 py-3"><Status value={purchase.payment_status} /></td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" onClick={() => openDetails(purchase)} className={buttonSecondary}>View</button>
-                      {can("update") &&
-                        purchase.status === "CONFIRMED" &&
-                        Number(purchase.balance_due) > 0 && (
-                          <button type="button" onClick={() => openPayment(purchase)} className={buttonPrimary}>Payment</button>
-                        )}
-                      {can("update") &&
-                        purchase.status === "CONFIRMED" &&
-                        Number(purchase.amount_paid) === 0 && (
-                          <button type="button" onClick={() => cancelPurchase(purchase)} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50">Cancel</button>
-                        )}
-                    </div>
-                  </td>
-                </tr>
+            return product ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-xs text-emerald-700">Selected Product</p>
+                <p className="mt-1 text-sm font-bold text-emerald-900">
+                  {product.sku || "N/A"} — {product.name}
+                </p>
+                {product.brand && (
+                  <p className="mt-1 text-xs text-emerald-700">
+                    Brand: {product.brand}
+                  </p>
+                )}
+              </div>
+            ) : null;
+          })()}
+
+          <Field label="Select Warehouse">
+            <select
+              className={inputClass}
+              value={stockForm.warehouseId}
+              onChange={(event) =>
+                setStockForm((current) => ({
+                  ...current,
+                  warehouseId: event.target.value,
+                }))
+              }
+            >
+              <option value="">Choose destination warehouse</option>
+              {data.warehouses.map((warehouse) => (
+                <option key={warehouse.id} value={warehouse.id}>
+                  {warehouse.name} ({warehouse.code})
+                </option>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </select>
+          </Field>
 
-        <div className="border-t border-slate-100 bg-slate-50 px-5 py-3 text-xs text-slate-500">
-          Showing {filteredPurchases.length} of {data.purchases.length} purchase invoice(s)
-        </div>
-      </section>
-    </div>
+          <Field
+            label="Quantity to Add"
+            hint="Whole numbers or up to 3 decimal places."
+          >
+            <input
+              type="number"
+              min="1"
+              step="1"
+              inputMode="decimal"
+              className={inputClass}
+              placeholder="Enter quantity"
+              value={stockForm.quantity}
+              onChange={(event) =>
+                setStockForm((current) => ({
+                  ...current,
+                  quantity: event.target.value,
+                }))
+              }
+            />
+          </Field>
 
-      {/* Independent Add Stock popup */ }
-  {
-    popup === "add-stock" && (
-      <Modal
-        title="Add Stock"
-        subtitle="Add stock directly to a warehouse without creating a purchase invoice."
-        onClose={() => !stockSaving && setPopup("")}
-        footer={
-          <>
+          <Field label="Reference Number" hint="Optional">
+            <input
+              className={inputClass}
+              value={stockForm.reference}
+              onChange={(event) =>
+                setStockForm((current) => ({
+                  ...current,
+                  reference: event.target.value,
+                }))
+              }
+              placeholder="e.g. Opening stock or manual entry"
+            />
+          </Field>
+
+          <Field label="Notes" hint="Optional">
+            <textarea
+              rows={3}
+              className={inputClass}
+              value={stockForm.notes}
+              onChange={(event) =>
+                setStockForm((current) => ({
+                  ...current,
+                  notes: event.target.value,
+                }))
+              }
+              placeholder="Enter additional information..."
+            />
+          </Field>
+
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <p className="text-xs font-semibold text-amber-900">
+              Stock will be updated immediately
+            </p>
+            <p className="mt-1 text-xs text-amber-800">
+              The entered quantity is added to the selected warehouse&apos;s existing
+              stock. A stock movement record is also saved. No purchase invoice
+              or supplier transaction is created.
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {popup === "supplier" && (
+        <Modal
+          title="Add Supplier"
+          subtitle="Create a supplier and automatically select it for this purchase."
+          onClose={() => !popupSaving && setPopup("")}
+          footer={
+            <>
+              <button type="button" onClick={() => setPopup("")} disabled={popupSaving} className={buttonSecondary}>Cancel</button>
+              <button type="button" onClick={createSupplier} disabled={popupSaving} className={buttonPrimary}>{popupSaving ? "Saving..." : "Create Supplier"}</button>
+            </>
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Company Name">
+              <input className={inputClass} value={supplierForm.company_name} onChange={(e) => setSupplierForm((v) => ({ ...v, company_name: e.target.value }))} />
+            </Field>
+            <Field label="Supplier Code">
+              <input className={inputClass} value={supplierForm.vendor_code} onChange={(e) => setSupplierForm((v) => ({ ...v, vendor_code: e.target.value }))} />
+            </Field>
+            <Field label="Contact Person">
+              <input className={inputClass} value={supplierForm.contact_person} onChange={(e) => setSupplierForm((v) => ({ ...v, contact_person: e.target.value }))} />
+            </Field>
+            <Field label="Phone">
+              <input className={inputClass} value={supplierForm.phone} onChange={(e) => setSupplierForm((v) => ({ ...v, phone: e.target.value }))} />
+            </Field>
+            <Field label="Email">
+              <input type="email" className={inputClass} value={supplierForm.email} onChange={(e) => setSupplierForm((v) => ({ ...v, email: e.target.value }))} />
+            </Field>
+            <Field label="City">
+              <input className={inputClass} value={supplierForm.city} onChange={(e) => setSupplierForm((v) => ({ ...v, city: e.target.value }))} />
+            </Field>
+            <Field label="Country">
+              <input className={inputClass} value={supplierForm.country} onChange={(e) => setSupplierForm((v) => ({ ...v, country: e.target.value }))} />
+            </Field>
+            <Field label="Address">
+              <input className={inputClass} value={supplierForm.address} onChange={(e) => setSupplierForm((v) => ({ ...v, address: e.target.value }))} />
+            </Field>
+          </div>
+        </Modal>
+      )}
+
+      {popup === "locations" && (
+        <Modal
+          title="Warehouse Location Management"
+          subtitle={`Assign a warehouse, rack and bin to purchase item ${activeItemIndex + 1}.`}
+          onClose={() => !popupSaving && setPopup("")}
+          footer={
             <button
               type="button"
               onClick={() => setPopup("")}
-              disabled={stockSaving}
+              disabled={popupSaving}
               className={buttonSecondary}
             >
-              Cancel
+              Close
             </button>
-
-            <button
-              type="button"
-              onClick={saveAddedStock}
-              disabled={stockSaving}
-              className={buttonPrimary}
-            >
-              {stockSaving ? "Adding Stock..." : "Add Stock"}
-            </button>
-          </>
-        }
-      >
-        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
-          <p className="text-sm font-semibold text-blue-900">
-            Quick Warehouse Stock Entry
-          </p>
-          <p className="mt-1 text-xs text-blue-700">
-            Select a product and destination warehouse, then enter the quantity to add.
-          </p>
-        </div>
-
-        <ProductSelector
-          products={data.products}
-          value={stockForm.productId}
-          onChange={(value) =>
-            setStockForm((current) => ({
-              ...current,
-              productId: value,
-            }))
           }
-        />
-
-        {stockForm.productId && (() => {
-          const product = data.products.find(
-            (item) => String(item.id) === String(stockForm.productId)
-          );
-
-          return product ? (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-              <p className="text-xs text-emerald-700">Selected Product</p>
-              <p className="mt-1 text-sm font-bold text-emerald-900">
-                {product.sku || "N/A"} — {product.name}
-              </p>
-              {product.brand && (
-                <p className="mt-1 text-xs text-emerald-700">
-                  Brand: {product.brand}
-                </p>
-              )}
-            </div>
-          ) : null;
-        })()}
-
-        <Field label="Select Warehouse">
-          <select
-            className={inputClass}
-            value={stockForm.warehouseId}
-            onChange={(event) =>
-              setStockForm((current) => ({
-                ...current,
-                warehouseId: event.target.value,
-              }))
-            }
-          >
-            <option value="">Choose destination warehouse</option>
-            {data.warehouses.map((warehouse) => (
-              <option key={warehouse.id} value={warehouse.id}>
-                {warehouse.name} ({warehouse.code})
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field
-          label="Quantity to Add"
-          hint="Whole numbers or up to 3 decimal places."
         >
-          <input
-            type="number"
-            min="1"
-            step="1"
-            inputMode="decimal"
-            className={inputClass}
-            placeholder="Enter quantity"
-            value={stockForm.quantity}
-            onChange={(event) =>
-              setStockForm((current) => ({
-                ...current,
-                quantity: event.target.value,
-              }))
-            }
-          />
-        </Field>
-
-        <Field label="Reference Number" hint="Optional">
-          <input
-            className={inputClass}
-            value={stockForm.reference}
-            onChange={(event) =>
-              setStockForm((current) => ({
-                ...current,
-                reference: event.target.value,
-              }))
-            }
-            placeholder="e.g. Opening stock or manual entry"
-          />
-        </Field>
-
-        <Field label="Notes" hint="Optional">
-          <textarea
-            rows={3}
-            className={inputClass}
-            value={stockForm.notes}
-            onChange={(event) =>
-              setStockForm((current) => ({
-                ...current,
-                notes: event.target.value,
-              }))
-            }
-            placeholder="Enter additional information..."
-          />
-        </Field>
-
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
-          <p className="text-xs font-semibold text-amber-900">
-            Stock will be updated immediately
-          </p>
-          <p className="mt-1 text-xs text-amber-800">
-            The entered quantity is added to the selected warehouse&apos;s existing
-            stock. A stock movement record is also saved. No purchase invoice
-            or supplier transaction is created.
-          </p>
-        </div>
-      </Modal>
-    )
-  }
-
-  {
-    popup === "supplier" && (
-      <Modal
-        title="Add Supplier"
-        subtitle="Create a supplier and automatically select it for this purchase."
-        onClose={() => !popupSaving && setPopup("")}
-        footer={
-          <>
-            <button type="button" onClick={() => setPopup("")} disabled={popupSaving} className={buttonSecondary}>Cancel</button>
-            <button type="button" onClick={createSupplier} disabled={popupSaving} className={buttonPrimary}>{popupSaving ? "Saving..." : "Create Supplier"}</button>
-          </>
-        }
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Company Name">
-            <input className={inputClass} value={supplierForm.company_name} onChange={(e) => setSupplierForm((v) => ({ ...v, company_name: e.target.value }))} />
-          </Field>
-          <Field label="Supplier Code">
-            <input className={inputClass} value={supplierForm.vendor_code} onChange={(e) => setSupplierForm((v) => ({ ...v, vendor_code: e.target.value }))} />
-          </Field>
-          <Field label="Contact Person">
-            <input className={inputClass} value={supplierForm.contact_person} onChange={(e) => setSupplierForm((v) => ({ ...v, contact_person: e.target.value }))} />
-          </Field>
-          <Field label="Phone">
-            <input className={inputClass} value={supplierForm.phone} onChange={(e) => setSupplierForm((v) => ({ ...v, phone: e.target.value }))} />
-          </Field>
-          <Field label="Email">
-            <input type="email" className={inputClass} value={supplierForm.email} onChange={(e) => setSupplierForm((v) => ({ ...v, email: e.target.value }))} />
-          </Field>
-          <Field label="City">
-            <input className={inputClass} value={supplierForm.city} onChange={(e) => setSupplierForm((v) => ({ ...v, city: e.target.value }))} />
-          </Field>
-          <Field label="Country">
-            <input className={inputClass} value={supplierForm.country} onChange={(e) => setSupplierForm((v) => ({ ...v, country: e.target.value }))} />
-          </Field>
-          <Field label="Address">
-            <input className={inputClass} value={supplierForm.address} onChange={(e) => setSupplierForm((v) => ({ ...v, address: e.target.value }))} />
-          </Field>
-        </div>
-      </Modal>
-    )
-  }
-
-  {
-    popup === "locations" && (
-      <Modal
-        title="Warehouse Location Management"
-        subtitle={`Assign a warehouse, rack and bin to purchase item ${activeItemIndex + 1}.`}
-        onClose={() => !popupSaving && setPopup("")}
-        footer={
-          <button
-            type="button"
-            onClick={() => setPopup("")}
-            disabled={popupSaving}
-            className={buttonSecondary}
-          >
-            Close
-          </button>
-        }
-      >
-        <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => setLocationTab("select")}
-            className={`rounded-md px-3 py-2 text-sm font-semibold ${locationTab === "select"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-500"
-              }`}
-          >
-            Select Warehouse
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setLocationTab("warehouse")}
-            className={`rounded-md px-3 py-2 text-sm font-semibold ${locationTab === "warehouse"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-500"
-              }`}
-          >
-            Create Warehouse
-          </button>
-        </div>
-
-        {locationTab === "select" && (
-          <div className="space-y-4">
-            <Field label="Select Existing Warehouse">
-              <select
-                className={inputClass}
-                value={form.warehouseId}
-                onChange={(e) => selectWarehouseForLocation(e.target.value)}
-              >
-                <option value="">Select warehouse</option>
-                {data.warehouses.map((warehouse) => (
-                  <option key={warehouse.id} value={warehouse.id}>
-                    {warehouse.name} ({warehouse.code})
-                  </option>
-                ))}
-              </select>
-            </Field>
+          <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setLocationTab("select")}
+              className={`rounded-md px-3 py-2 text-sm font-semibold ${locationTab === "select"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-500"
+                }`}
+            >
+              Select Warehouse
+            </button>
 
             <button
               type="button"
-              onClick={() => setLocationTab("rack")}
-              disabled={!form.warehouseId}
-              className={`${buttonPrimary} w-full`}
+              onClick={() => setLocationTab("warehouse")}
+              className={`rounded-md px-3 py-2 text-sm font-semibold ${locationTab === "warehouse"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-500"
+                }`}
             >
-              Continue to Rack and Bin
+              Create Warehouse
             </button>
           </div>
-        )}
 
-        {locationTab === "warehouse" && (
-          <div className="space-y-4">
-            <Field label="Warehouse Name">
-              <input
-                className={inputClass}
-                value={warehouseForm.name}
-                onChange={(e) =>
-                  setWarehouseForm((v) => ({ ...v, name: e.target.value }))
-                }
-                placeholder="e.g. Central Warehouse"
-              />
-            </Field>
-
-            <Field label="Warehouse Code">
-              <input
-                className={inputClass}
-                value={warehouseForm.code}
-                onChange={(e) =>
-                  setWarehouseForm((v) => ({ ...v, code: e.target.value }))
-                }
-                placeholder="e.g. WH-001"
-              />
-            </Field>
-
-            <Field label="Address">
-              <textarea
-                rows={3}
-                className={inputClass}
-                value={warehouseForm.address}
-                onChange={(e) =>
-                  setWarehouseForm((v) => ({ ...v, address: e.target.value }))
-                }
-              />
-            </Field>
-
-            <button
-              type="button"
-              onClick={createWarehouse}
-              disabled={popupSaving}
-              className={`${buttonPrimary} w-full`}
-            >
-              {popupSaving ? "Creating..." : "Create Warehouse"}
-            </button>
-          </div>
-        )}
-
-        {locationTab === "rack" && (
-          <div className="space-y-4">
-            <Field label="Selected Warehouse">
-              <select
-                className={inputClass}
-                value={form.warehouseId}
-                onChange={(e) => selectWarehouseForLocation(e.target.value)}
-              >
-                <option value="">Select warehouse</option>
-                {data.warehouses.map((warehouse) => (
-                  <option key={warehouse.id} value={warehouse.id}>
-                    {warehouse.name} ({warehouse.code})
-                  </option>
-                ))}
-              </select>
-            </Field>
-
-            <Field label="Select Existing Rack">
-              <select
-                className={inputClass}
-                value={binForm.rackId}
-                onChange={(e) =>
-                  setBinForm((v) => ({ ...v, rackId: e.target.value }))
-                }
-              >
-                <option value="">Select rack</option>
-                {visibleRackOptions.map((rack) => (
-                  <option key={rack.id} value={rack.id}>
-                    {rack.code} — {rack.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-
-            {visibleRackOptions.length === 0 && (
-              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                No rack exists for this warehouse. Create a rack below.
-              </p>
-            )}
-
-            <div className="border-t border-slate-200 pt-4">
-              <h4 className="mb-3 text-sm font-bold text-slate-900">
-                Create New Rack
-              </h4>
-
-              <div className="space-y-3">
-                <Field label="Rack Code">
-                  <input
-                    className={inputClass}
-                    value={rackForm.code}
-                    onChange={(e) =>
-                      setRackForm((v) => ({ ...v, code: e.target.value }))
-                    }
-                    placeholder="e.g. RACK-A"
-                  />
-                </Field>
-
-                <Field label="Rack Name">
-                  <input
-                    className={inputClass}
-                    value={rackForm.name}
-                    onChange={(e) =>
-                      setRackForm((v) => ({ ...v, name: e.target.value }))
-                    }
-                    placeholder="e.g. Tyre Storage Rack A"
-                  />
-                </Field>
-
-                <button
-                  type="button"
-                  onClick={createRack}
-                  disabled={popupSaving || !form.warehouseId}
-                  className={buttonSecondary}
+          {locationTab === "select" && (
+            <div className="space-y-4">
+              <Field label="Select Existing Warehouse">
+                <select
+                  className={inputClass}
+                  value={form.warehouseId}
+                  onChange={(e) => selectWarehouseForLocation(e.target.value)}
                 >
-                  {popupSaving ? "Saving..." : "Create Rack"}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setLocationTab("bin")}
-              disabled={!binForm.rackId}
-              className={`${buttonPrimary} w-full`}
-            >
-              Continue to Bin
-            </button>
-          </div>
-        )}
-
-        {locationTab === "bin" && (
-          <div className="space-y-4">
-            <Field label="Selected Rack">
-              <select
-                className={inputClass}
-                value={binForm.rackId}
-                onChange={(e) =>
-                  setBinForm((v) => ({ ...v, rackId: e.target.value }))
-                }
-              >
-                <option value="">Select rack</option>
-                {visibleRackOptions.map((rack) => (
-                  <option key={rack.id} value={rack.id}>
-                    {rack.code} — {rack.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-
-            <Field label="Select Existing Bin">
-              <select
-                className={inputClass}
-                value={form.items[activeItemIndex]?.binId || ""}
-                onChange={(e) => selectExistingBin(e.target.value)}
-              >
-                <option value="">Select bin</option>
-
-                {selectedWarehouseBins
-                  .filter((bin) => {
-                    const binRackId = bin.rack_id ?? bin.rackId;
-
-                    return (
-                      !binForm.rackId ||
-                      String(binRackId) === String(binForm.rackId)
-                    );
-                  })
-                  .map((bin) => (
-                    <option key={bin.id} value={bin.id}>
-                      {bin.rack_code ? `${bin.rack_code} / ` : ""}
-                      {bin.code || bin.name || `Bin ${bin.id}`}
+                  <option value="">Select warehouse</option>
+                  {data.warehouses.map((warehouse) => (
+                    <option key={warehouse.id} value={warehouse.id}>
+                      {warehouse.name} ({warehouse.code})
                     </option>
                   ))}
-              </select>
+                </select>
+              </Field>
 
-              <p className="mt-1 text-xs text-slate-500">
-                {selectedWarehouseBins.length} bins available in this warehouse.
-              </p>
-            </Field>
+              <button
+                type="button"
+                onClick={() => setLocationTab("rack")}
+                disabled={!form.warehouseId}
+                className={`${buttonPrimary} w-full`}
+              >
+                Continue to Rack and Bin
+              </button>
+            </div>
+          )}
 
-            <div className="border-t border-slate-200 pt-4">
-              <h4 className="mb-3 text-sm font-bold text-slate-900">
-                Create New Bin
-              </h4>
-
-              <Field label="Bin Code">
+          {locationTab === "warehouse" && (
+            <div className="space-y-4">
+              <Field label="Warehouse Name">
                 <input
                   className={inputClass}
-                  value={binForm.code}
+                  value={warehouseForm.name}
                   onChange={(e) =>
-                    setBinForm((v) => ({ ...v, code: e.target.value }))
+                    setWarehouseForm((v) => ({ ...v, name: e.target.value }))
                   }
-                  placeholder="e.g. BIN-001"
+                  placeholder="e.g. Central Warehouse"
                 />
               </Field>
 
-              <div className="mt-3">
-                <Field label="Bin Name">
-                  <input
-                    className={inputClass}
-                    value={binForm.name}
-                    onChange={(e) =>
-                      setBinForm((v) => ({ ...v, name: e.target.value }))
-                    }
-                    placeholder="Optional bin name"
-                  />
-                </Field>
+              <Field label="Warehouse Code">
+                <input
+                  className={inputClass}
+                  value={warehouseForm.code}
+                  onChange={(e) =>
+                    setWarehouseForm((v) => ({ ...v, code: e.target.value }))
+                  }
+                  placeholder="e.g. WH-001"
+                />
+              </Field>
+
+              <Field label="Address">
+                <textarea
+                  rows={3}
+                  className={inputClass}
+                  value={warehouseForm.address}
+                  onChange={(e) =>
+                    setWarehouseForm((v) => ({ ...v, address: e.target.value }))
+                  }
+                />
+              </Field>
+
+              <button
+                type="button"
+                onClick={createWarehouse}
+                disabled={popupSaving}
+                className={`${buttonPrimary} w-full`}
+              >
+                {popupSaving ? "Creating..." : "Create Warehouse"}
+              </button>
+            </div>
+          )}
+
+          {locationTab === "rack" && (
+            <div className="space-y-4">
+              <Field label="Selected Warehouse">
+                <select
+                  className={inputClass}
+                  value={form.warehouseId}
+                  onChange={(e) => selectWarehouseForLocation(e.target.value)}
+                >
+                  <option value="">Select warehouse</option>
+                  {data.warehouses.map((warehouse) => (
+                    <option key={warehouse.id} value={warehouse.id}>
+                      {warehouse.name} ({warehouse.code})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Select Existing Rack">
+                <select
+                  className={inputClass}
+                  value={binForm.rackId}
+                  onChange={(e) =>
+                    setBinForm((v) => ({ ...v, rackId: e.target.value }))
+                  }
+                >
+                  <option value="">Select rack</option>
+                  {visibleRackOptions.map((rack) => (
+                    <option key={rack.id} value={rack.id}>
+                      {rack.code} — {rack.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              {visibleRackOptions.length === 0 && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  No rack exists for this warehouse. Create a rack below.
+                </p>
+              )}
+
+              <div className="border-t border-slate-200 pt-4">
+                <h4 className="mb-3 text-sm font-bold text-slate-900">
+                  Create New Rack
+                </h4>
+
+                <div className="space-y-3">
+                  <Field label="Rack Code">
+                    <input
+                      className={inputClass}
+                      value={rackForm.code}
+                      onChange={(e) =>
+                        setRackForm((v) => ({ ...v, code: e.target.value }))
+                      }
+                      placeholder="e.g. RACK-A"
+                    />
+                  </Field>
+
+                  <Field label="Rack Name">
+                    <input
+                      className={inputClass}
+                      value={rackForm.name}
+                      onChange={(e) =>
+                        setRackForm((v) => ({ ...v, name: e.target.value }))
+                      }
+                      placeholder="e.g. Tyre Storage Rack A"
+                    />
+                  </Field>
+
+                  <button
+                    type="button"
+                    onClick={createRack}
+                    disabled={popupSaving || !form.warehouseId}
+                    className={buttonSecondary}
+                  >
+                    {popupSaving ? "Saving..." : "Create Rack"}
+                  </button>
+                </div>
               </div>
 
               <button
                 type="button"
-                onClick={createBin}
-                disabled={popupSaving || !binForm.rackId}
-                className="mt-3 w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                onClick={() => setLocationTab("bin")}
+                disabled={!binForm.rackId}
+                className={`${buttonPrimary} w-full`}
               >
-                {popupSaving ? "Saving..." : "Create Bin and Select"}
+                Continue to Bin
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => setPopup("")}
-              disabled={!form.items[activeItemIndex]?.binId}
-              className={`${buttonPrimary} w-full`}
-            >
-              Use Selected Location
-            </button>
-          </div>
-        )}
-      </Modal>
-    )
-  }
-
-  {
-    paymentPurchase && (
-      <Modal
-        title="Record Supplier Payment"
-        subtitle={`${paymentPurchase.invoice_number} · ${paymentPurchase.vendor_name || ""}`}
-        onClose={() => !paymentSaving && setPaymentPurchase(null)}
-        footer={
-          <>
-            <button type="button" onClick={() => setPaymentPurchase(null)} disabled={paymentSaving} className={buttonSecondary}>Close</button>
-            <button type="button" onClick={savePayment} disabled={paymentSaving} className={buttonPrimary}>{paymentSaving ? "Saving..." : "Save Payment"}</button>
-          </>
-        }
-      >
-        <div className="rounded-lg bg-amber-50 p-3">
-          <p className="text-xs text-amber-700">Outstanding Balance</p>
-          <p className="mt-1 text-xl font-bold text-amber-800">{money(paymentPurchase.balance_due, paymentPurchase.currency)}</p>
-        </div>
-        <Field label="Payment Date">
-          <input type="date" className={inputClass} value={payment.paymentDate} onChange={(e) => setPayment((v) => ({ ...v, paymentDate: e.target.value }))} />
-        </Field>
-        <Field label="Payment Amount">
-          <input type="number" min="1" step="1" className={inputClass} value={payment.amount} onChange={(e) => setPayment((v) => ({ ...v, amount: e.target.value }))} />
-        </Field>
-
-        <SearchableDropdown
-          label="Payment Account (Cash / Bank)"
-          placeholder="Select cash or bank account"
-          options={paymentAccountOptions}
-          value={payment.accountId}
-          onChange={(value) =>
-            setPayment((current) => ({
-              ...current,
-              accountId: value,
-            }))
-          }
-          emptyMessage="No active cash/bank payment accounts found."
-        />
-        <Field label="Payment Method">
-          <select className={inputClass} value={payment.paymentMethod} onChange={(e) => setPayment((v) => ({ ...v, paymentMethod: e.target.value }))}>
-            {paymentMethodOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </Field>
-        <Field label="Reference">
-          <input className={inputClass} value={payment.reference} onChange={(e) => setPayment((v) => ({ ...v, reference: e.target.value }))} />
-        </Field>
-        <Field label="Notes">
-          <textarea rows={3} className={inputClass} value={payment.notes} onChange={(e) => setPayment((v) => ({ ...v, notes: e.target.value }))} />
-        </Field>
-      </Modal>
-    )
-  }
-
-  {
-    detail && (
-      <div
-        className="fixed inset-0 z-[90] overflow-y-auto bg-slate-950/50 p-4"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) setDetail(null);
-        }}
-      >
-        <div className="mx-auto my-6 max-w-5xl overflow-hidden rounded-xl bg-white shadow-2xl">
-          {detail.loading ? (
-            <div className="p-16 text-center text-sm text-slate-500">Loading purchase details...</div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
-                <div>
-                  <p className="text-xs font-semibold uppercase text-slate-500">Purchase Invoice</p>
-                  <h3 className="mt-1 text-xl font-bold text-slate-900">{detail.purchase?.invoice_number || "Purchase"}</h3>
-                  <p className="mt-1 text-sm text-slate-500">{detail.purchase?.vendor_name || "—"}</p>
-                </div>
-                <button type="button" onClick={() => setDetail(null)} className={buttonSecondary}>Close</button>
-              </div>
-
-              <div className="grid gap-4 border-b border-slate-100 p-5 sm:grid-cols-2 xl:grid-cols-4">
-                <div><p className="text-xs text-slate-400">Purchase Status</p><div className="mt-2"><Status value={detail.purchase?.status} /></div></div>
-                <div><p className="text-xs text-slate-400">Payment Status</p><div className="mt-2"><Status value={detail.purchase?.payment_status} /></div></div>
-                <div><p className="text-xs text-slate-400">Warehouse</p><p className="mt-2 text-sm font-semibold">{detail.purchase?.warehouse_name || "—"}</p></div>
-                <div><p className="text-xs text-slate-400">Purchase Date</p><p className="mt-2 text-sm font-semibold">{formatDate(detail.purchase?.purchase_date)}</p></div>
-                <div><p className="text-xs text-slate-400">Supplier Invoice</p><p className="mt-2 text-sm font-semibold">{detail.purchase?.supplier_invoice_number || "—"}</p></div>
-                <div><p className="text-xs text-slate-400">Due Date</p><p className="mt-2 text-sm font-semibold">{formatDate(detail.purchase?.due_date)}</p></div>
-                <div><p className="text-xs text-slate-400">Currency</p><p className="mt-2 text-sm font-semibold">{detail.purchase?.currency || "USD"}</p></div>
-              </div>
-
-              <div className="p-5">
-                <h4 className="mb-3 text-sm font-bold text-slate-900">Purchased Products</h4>
-                <div className="overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="w-full min-w-[650px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                      <tr>
-                        <th className="p-3">Product</th>
-                        <th className="p-3">Bin</th>
-                        <th className="p-3 text-right">Quantity</th>
-                        <th className="p-3 text-right">Unit Cost</th>
-                        <th className="p-3 text-right">Line Total</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {(detail.items || []).map((item) => (
-                        <tr key={item.id}>
-                          <td className="p-3">
-                            <p className="font-semibold">{item.product_name || "Unknown product"}</p>
-                            <p className="mt-1 text-xs text-slate-400">{item.sku || "N/A"}</p>
-                          </td>
-                          <td className="p-3">{item.rack_code || "—"} / {item.bin_code || "—"}</td>
-                          <td className="p-3 text-right">{Number(item.quantity || 0).toLocaleString("en-US")}</td>
-                          <td className="p-3 text-right">{money(item.unit_cost, detail.purchase?.currency)}</td>
-                          <td className="p-3 text-right font-semibold">{money(item.line_total, detail.purchase?.currency)}</td>
-                        </tr>
-                      ))}
-                      {(!detail.items || detail.items.length === 0) && (
-                        <tr><td colSpan={5} className="p-8 text-center text-slate-500">No purchase items found.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="grid gap-6 border-t border-slate-100 p-5 lg:grid-cols-2">
-                <div>
-                  <h4 className="mb-3 text-sm font-bold text-slate-900">Payment History</h4>
-                  {!detail.payments?.length ? (
-                    <p className="rounded-lg border border-dashed border-slate-200 p-5 text-sm text-slate-500">No payments recorded.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {detail.payments.map((item) => (
-                        <div key={item.id} className="rounded-lg border border-slate-200 p-3">
-                          <div className="flex justify-between gap-3">
-                            <span className="font-bold">{money(item.amount, detail.purchase?.currency)}</span>
-                            <span className="text-xs text-slate-500">{formatDate(item.payment_date)}</span>
-                          </div>
-                          <p className="mt-2 text-xs text-slate-500">{item.payment_method || "—"}{item.reference ? ` · ${item.reference}` : ""}</p>
-                          {item.notes && <p className="mt-2 text-xs text-slate-500">{item.notes}</p>}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="h-fit rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <h4 className="mb-3 text-sm font-bold">Financial Summary</h4>
-                  {[
-                    ["Subtotal", detail.purchase?.subtotal],
-                    ["Discount", detail.purchase?.discount_total],
-                    ["Tax", detail.purchase?.tax_total],
-                    ["Grand Total", detail.purchase?.grand_total],
-                    ["Amount Paid", detail.purchase?.amount_paid],
-                    ["Balance Due", detail.purchase?.balance_due],
-                  ].map(([label, value]) => (
-                    <div key={label} className="flex justify-between gap-3 py-2 text-sm">
-                      <span className="text-slate-500">{label}</span>
-                      <span className="font-semibold">{money(value, detail.purchase?.currency)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
           )}
+
+          {locationTab === "bin" && (
+            <div className="space-y-4">
+              <Field label="Selected Rack">
+                <select
+                  className={inputClass}
+                  value={binForm.rackId}
+                  onChange={(e) =>
+                    setBinForm((v) => ({ ...v, rackId: e.target.value }))
+                  }
+                >
+                  <option value="">Select rack</option>
+                  {visibleRackOptions.map((rack) => (
+                    <option key={rack.id} value={rack.id}>
+                      {rack.code} — {rack.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Select Existing Bin">
+                <select
+                  className={inputClass}
+                  value={form.items[activeItemIndex]?.binId || ""}
+                  onChange={(e) => selectExistingBin(e.target.value)}
+                >
+                  <option value="">Select bin</option>
+
+                  {selectedWarehouseBins
+                    .filter((bin) => {
+                      const binRackId = bin.rack_id ?? bin.rackId;
+
+                      return (
+                        !binForm.rackId ||
+                        String(binRackId) === String(binForm.rackId)
+                      );
+                    })
+                    .map((bin) => (
+                      <option key={bin.id} value={bin.id}>
+                        {bin.rack_code ? `${bin.rack_code} / ` : ""}
+                        {bin.code || bin.name || `Bin ${bin.id}`}
+                      </option>
+                    ))}
+                </select>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  {selectedWarehouseBins.length} bins available in this warehouse.
+                </p>
+              </Field>
+
+              <div className="border-t border-slate-200 pt-4">
+                <h4 className="mb-3 text-sm font-bold text-slate-900">
+                  Create New Bin
+                </h4>
+
+                <Field label="Bin Code">
+                  <input
+                    className={inputClass}
+                    value={binForm.code}
+                    onChange={(e) =>
+                      setBinForm((v) => ({ ...v, code: e.target.value }))
+                    }
+                    placeholder="e.g. BIN-001"
+                  />
+                </Field>
+
+                <div className="mt-3">
+                  <Field label="Bin Name">
+                    <input
+                      className={inputClass}
+                      value={binForm.name}
+                      onChange={(e) =>
+                        setBinForm((v) => ({ ...v, name: e.target.value }))
+                      }
+                      placeholder="Optional bin name"
+                    />
+                  </Field>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={createBin}
+                  disabled={popupSaving || !binForm.rackId}
+                  className="mt-3 w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {popupSaving ? "Saving..." : "Create Bin and Select"}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPopup("")}
+                disabled={!form.items[activeItemIndex]?.binId}
+                className={`${buttonPrimary} w-full`}
+              >
+                Use Selected Location
+              </button>
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {paymentPurchase && (
+        <Modal
+          title="Record Supplier Payment"
+          subtitle={`${paymentPurchase.invoice_number} · ${paymentPurchase.vendor_name || ""}`}
+          onClose={() => !paymentSaving && setPaymentPurchase(null)}
+          footer={
+            <>
+              <button type="button" onClick={() => setPaymentPurchase(null)} disabled={paymentSaving} className={buttonSecondary}>Close</button>
+              <button type="button" onClick={savePayment} disabled={paymentSaving} className={buttonPrimary}>{paymentSaving ? "Saving..." : "Save Payment"}</button>
+            </>
+          }
+        >
+          <div className="rounded-lg bg-amber-50 p-3">
+            <p className="text-xs text-amber-700">Outstanding Balance</p>
+            <p className="mt-1 text-xl font-bold text-amber-800">{money(paymentPurchase.balance_due, paymentPurchase.currency)}</p>
+          </div>
+          <Field label="Payment Date">
+            <input type="date" className={inputClass} value={payment.paymentDate} onChange={(e) => setPayment((v) => ({ ...v, paymentDate: e.target.value }))} />
+          </Field>
+          <Field label="Payment Amount">
+            <input type="number" min="1" step="1" className={inputClass} value={payment.amount} onChange={(e) => setPayment((v) => ({ ...v, amount: e.target.value }))} />
+          </Field>
+
+          <SearchableDropdown
+            label="Payment Account (Cash / Bank)"
+            placeholder="Select cash or bank account"
+            options={paymentAccountOptions}
+            value={payment.accountId}
+            onChange={(value) =>
+              setPayment((current) => ({
+                ...current,
+                accountId: value,
+              }))
+            }
+            emptyMessage="No active cash/bank payment accounts found."
+          />
+          <Field label="Payment Method">
+            <select className={inputClass} value={payment.paymentMethod} onChange={(e) => setPayment((v) => ({ ...v, paymentMethod: e.target.value }))}>
+              {paymentMethodOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Reference">
+            <input className={inputClass} value={payment.reference} onChange={(e) => setPayment((v) => ({ ...v, reference: e.target.value }))} />
+          </Field>
+          <Field label="Notes">
+            <textarea rows={3} className={inputClass} value={payment.notes} onChange={(e) => setPayment((v) => ({ ...v, notes: e.target.value }))} />
+          </Field>
+        </Modal>
+      )}
+
+      {detail && (
+        <div
+          className="fixed inset-0 z-[90] overflow-y-auto bg-slate-950/50 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDetail(null);
+          }}
+        >
+          <div className="mx-auto my-6 max-w-5xl overflow-hidden rounded-xl bg-white shadow-2xl">
+            {detail.loading ? (
+              <div className="p-16 text-center text-sm text-slate-500">Loading purchase details...</div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
+                  <div>
+                    <p className="text-xs font-semibold uppercase text-slate-500">Purchase Invoice</p>
+                    <h3 className="mt-1 text-xl font-bold text-slate-900">{detail.purchase?.invoice_number || "Purchase"}</h3>
+                    <p className="mt-1 text-sm text-slate-500">{detail.purchase?.vendor_name || "—"}</p>
+                  </div>
+                  <button type="button" onClick={() => setDetail(null)} className={buttonSecondary}>Close</button>
+                </div>
+
+                <div className="grid gap-4 border-b border-slate-100 p-5 sm:grid-cols-2 xl:grid-cols-4">
+                  <div><p className="text-xs text-slate-400">Purchase Status</p><div className="mt-2"><Status value={detail.purchase?.status} /></div></div>
+                  <div><p className="text-xs text-slate-400">Payment Status</p><div className="mt-2"><Status value={detail.purchase?.payment_status} /></div></div>
+                  <div><p className="text-xs text-slate-400">Warehouse</p><p className="mt-2 text-sm font-semibold">{detail.purchase?.warehouse_name || "—"}</p></div>
+                  <div><p className="text-xs text-slate-400">Purchase Date</p><p className="mt-2 text-sm font-semibold">{formatDate(detail.purchase?.purchase_date)}</p></div>
+                  <div><p className="text-xs text-slate-400">Supplier Invoice</p><p className="mt-2 text-sm font-semibold">{detail.purchase?.supplier_invoice_number || "—"}</p></div>
+                  <div><p className="text-xs text-slate-400">Due Date</p><p className="mt-2 text-sm font-semibold">{formatDate(detail.purchase?.due_date)}</p></div>
+                  <div><p className="text-xs text-slate-400">Currency</p><p className="mt-2 text-sm font-semibold">{detail.purchase?.currency || "USD"}</p></div>
+                </div>
+
+                <div className="p-5">
+                  <h4 className="mb-3 text-sm font-bold text-slate-900">Purchased Products</h4>
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="w-full min-w-[650px] text-left text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="p-3">Product</th>
+                          <th className="p-3">Bin</th>
+                          <th className="p-3 text-right">Quantity</th>
+                          <th className="p-3 text-right">Unit Cost</th>
+                          <th className="p-3 text-right">Line Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(detail.items || []).map((item) => (
+                          <tr key={item.id}>
+                            <td className="p-3">
+                              <p className="font-semibold">{item.product_name || "Unknown product"}</p>
+                              <p className="mt-1 text-xs text-slate-400">{item.sku || "N/A"}</p>
+                            </td>
+                            <td className="p-3">{item.rack_code || "—"} / {item.bin_code || "—"}</td>
+                            <td className="p-3 text-right">{Number(item.quantity || 0).toLocaleString("en-US")}</td>
+                            <td className="p-3 text-right">{money(item.unit_cost, detail.purchase?.currency)}</td>
+                            <td className="p-3 text-right font-semibold">{money(item.line_total, detail.purchase?.currency)}</td>
+                          </tr>
+                        ))}
+                        {(!detail.items || detail.items.length === 0) && (
+                          <tr><td colSpan={5} className="p-8 text-center text-slate-500">No purchase items found.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="grid gap-6 border-t border-slate-100 p-5 lg:grid-cols-2">
+                  <div>
+                    <h4 className="mb-3 text-sm font-bold text-slate-900">Payment History</h4>
+                    {!detail.payments?.length ? (
+                      <p className="rounded-lg border border-dashed border-slate-200 p-5 text-sm text-slate-500">No payments recorded.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {detail.payments.map((item) => (
+                          <div key={item.id} className="rounded-lg border border-slate-200 p-3">
+                            <div className="flex justify-between gap-3">
+                              <span className="font-bold">{money(item.amount, detail.purchase?.currency)}</span>
+                              <span className="text-xs text-slate-500">{formatDate(item.payment_date)}</span>
+                            </div>
+                            <p className="mt-2 text-xs text-slate-500">{item.payment_method || "—"}{item.reference ? ` · ${item.reference}` : ""}</p>
+                            {item.notes && <p className="mt-2 text-xs text-slate-500">{item.notes}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="h-fit rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <h4 className="mb-3 text-sm font-bold">Financial Summary</h4>
+                    {[
+                      ["Subtotal", detail.purchase?.subtotal],
+                      ["Discount", detail.purchase?.discount_total],
+                      ["Tax", detail.purchase?.tax_total],
+                      ["Grand Total", detail.purchase?.grand_total],
+                      ["Amount Paid", detail.purchase?.amount_paid],
+                      ["Balance Due", detail.purchase?.balance_due],
+                    ].map(([label, value]) => (
+                      <div key={label} className="flex justify-between gap-3 py-2 text-sm">
+                        <span className="text-slate-500">{label}</span>
+                        <span className="font-semibold">{money(value, detail.purchase?.currency)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    )
-  }
-    </main >
+      )}
+    </main>
   );
 }

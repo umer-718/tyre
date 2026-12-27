@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
+/* =========================================================
+   DEFAULT VALUES
+========================================================= */
+
 const emptyWarehouse = { name: "", code: "", address: "" };
 const emptyRack = { code: "", name: "" };
 const emptyBin = { code: "", name: "" };
@@ -15,42 +19,86 @@ const emptyStock = {
   notes: "",
 };
 
+/* =========================================================
+   STYLES
+========================================================= */
+
 const inputClass =
-  "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 placeholder:text-slate-400 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
+  "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400";
 
 const primaryButton =
-  "inline-flex items-center justify-center rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50";
 
 const secondaryButton =
-  "inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50";
+
+const dangerButton =
+  "inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50";
+
+const sectionClass =
+  "overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm";
+
+const labelClass = "mb-1.5 block text-xs font-semibold text-slate-600";
+
+/* =========================================================
+   REUSABLE COMPONENTS
+========================================================= */
+
+function SectionHeading({ title, description, action }) {
+  return (
+    <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
+      <div>
+        <h2 className="text-base font-bold text-slate-900">{title}</h2>
+        {description && (
+          <p className="mt-1 text-xs leading-5 text-slate-500">
+            {description}
+          </p>
+        )}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function Field({ label, required, optional, children, hint }) {
+  return (
+    <div className="min-w-0">
+      <label className={labelClass}>
+        {label}
+        {required && <span className="ml-1 text-rose-500">*</span>}
+        {optional && (
+          <span className="ml-1 font-normal text-slate-400">(Optional)</span>
+        )}
+      </label>
+      {children}
+      {hint && <p className="mt-1.5 text-xs text-slate-400">{hint}</p>}
+    </div>
+  );
+}
 
 function StatCard({ title, value, description, color = "blue" }) {
   const colors = {
-    blue: "bg-blue-50 text-blue-700 ring-blue-100",
-    emerald: "bg-emerald-50 text-emerald-700 ring-emerald-100",
-    slate: "bg-slate-100 text-slate-700 ring-slate-200",
+    blue: "border-blue-100 bg-blue-50",
+    emerald: "border-emerald-100 bg-emerald-50",
+    amber: "border-amber-100 bg-amber-50",
+    slate: "border-slate-200 bg-slate-50",
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-      <div className="flex items-start justify-between gap-3">
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            {title}
-          </p>
-          <p className="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">
+          <p className="text-xs font-medium text-slate-500">{title}</p>
+          <p className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">
             {value}
           </p>
-          <p className="mt-1 text-xs text-slate-400">{description}</p>
+          <p className="mt-1 text-[11px] text-slate-400">{description}</p>
         </div>
-
         <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ${
+          className={`h-10 w-10 shrink-0 rounded-xl border ${
             colors[color] || colors.blue
           }`}
-        >
-          <span className="h-2.5 w-2.5 rounded-full bg-current" />
-        </div>
+        />
       </div>
     </div>
   );
@@ -59,10 +107,10 @@ function StatCard({ title, value, description, color = "blue" }) {
 function StatusBadge({ active }) {
   return (
     <span
-      className={`inline-flex rounded-full px-3 py-1.5 text-xs font-bold ${
+      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-wide ${
         active
-          ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
-          : "border border-slate-200 bg-slate-100 text-slate-500"
+          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+          : "border-slate-200 bg-slate-100 text-slate-500"
       }`}
     >
       {active ? "ACTIVE" : "INACTIVE"}
@@ -74,24 +122,41 @@ function Alert({ type, children, onClose }) {
   const styles =
     type === "error"
       ? "border-rose-200 bg-rose-50 text-rose-700"
-      : "border-blue-200 bg-blue-50 text-blue-700";
+      : "border-emerald-200 bg-emerald-50 text-emerald-800";
 
   return (
     <div
       role="alert"
-      className={`mb-5 flex items-start justify-between gap-4 rounded-xl border px-4 py-3.5 text-sm ${styles}`}
+      className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${styles}`}
     >
-      <p>{children}</p>
+      <p className="min-w-0 leading-5">{children}</p>
+
       <button
         type="button"
         onClick={onClose}
-        className="shrink-0 rounded-lg px-2 py-1 font-semibold opacity-70 transition hover:bg-white/70 hover:opacity-100"
+        className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold opacity-70 hover:bg-white/70 hover:opacity-100"
       >
         Dismiss
       </button>
     </div>
   );
 }
+
+function EmptyState({ title, description, action }) {
+  return (
+    <div className="px-5 py-12 text-center">
+      <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+      <p className="mx-auto mt-1.5 max-w-md text-xs leading-5 text-slate-500">
+        {description}
+      </p>
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+/* =========================================================
+   PRODUCT HELPERS
+========================================================= */
 
 function getProducts(data) {
   if (Array.isArray(data)) return data;
@@ -135,11 +200,13 @@ function productBarcode(product) {
 
 function hasPermission(permissions, moduleKey, action) {
   return permissions.some(
-    (item) =>
-      item.module_key === moduleKey &&
-      item.action === action
+    (item) => item.module_key === moduleKey && item.action === action
   );
 }
+
+/* =========================================================
+   MAIN PAGE
+========================================================= */
 
 export default function WarehouseLocationsPage() {
   const [warehouses, setWarehouses] = useState([]);
@@ -164,13 +231,10 @@ export default function WarehouseLocationsPage() {
 
   const productSearchContainerRef = useRef(null);
 
-  // Warehouse permissions
   const [canView, setCanView] = useState(false);
   const [canCreate, setCanCreate] = useState(false);
   const [canUpdate, setCanUpdate] = useState(false);
   const [canDelete, setCanDelete] = useState(false);
-
-  // Inventory permissions are separate from warehouse permissions.
   const [canReceiveStock, setCanReceiveStock] = useState(false);
 
   const [permissionLoading, setPermissionLoading] = useState(true);
@@ -183,13 +247,14 @@ export default function WarehouseLocationsPage() {
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
 
-  const sectionClass =
-    "overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm";
+  const [showWarehouseForm, setShowWarehouseForm] = useState(false);
+  const [showRackForm, setShowRackForm] = useState(false);
+  const [showBinForm, setShowBinForm] = useState(false);
+  const [showStockForm, setShowStockForm] = useState(false);
 
-  const sectionHeaderClass =
-    "border-b border-slate-100 bg-slate-50/70 px-5 py-5 sm:px-7";
-
-  const labelClass = "mb-2 block text-sm font-semibold text-slate-700";
+  /* =======================================================
+     DATA LOADING
+  ======================================================= */
 
   const loadLocations = useCallback(async (id) => {
     if (!id) {
@@ -205,7 +270,9 @@ export default function WarehouseLocationsPage() {
     const data = await response.json();
 
     if (!response.ok || !data.success) {
-      throw new Error(data.message || "Unable to load warehouse locations.");
+      throw new Error(
+        data.message || "Unable to load warehouse locations."
+      );
     }
 
     setRacks(data.racks || []);
@@ -219,14 +286,18 @@ export default function WarehouseLocationsPage() {
     const data = await response.json();
 
     if (!response.ok || data.success === false) {
-      throw new Error(data.message || "Unable to load inventory products.");
+      throw new Error(
+        data.message || "Unable to load inventory products."
+      );
     }
 
     setProducts(getProducts(data));
   }, []);
 
-  // Load permissions first. Protected data is requested only after
-  // confirming that the user has the required permission.
+  /* =======================================================
+     INITIALIZE PERMISSIONS AND WAREHOUSES
+  ======================================================= */
+
   useEffect(() => {
     let cancelled = false;
 
@@ -289,21 +360,18 @@ export default function WarehouseLocationsPage() {
         const available = warehouseData.warehouses || [];
 
         setWarehouses(available);
+        setWarehouseId(
+          available.length > 0 ? String(available[0].id) : ""
+        );
 
-        if (available.length > 0) {
-          setWarehouseId(String(available[0].id));
-        } else {
-          setWarehouseId("");
-        }
-
-        // Product lookup is needed only when the user can receive stock.
         if (receive) {
           try {
             await loadProducts();
           } catch (productError) {
             if (!cancelled) {
               setError(
-                productError.message || "Unable to load inventory products."
+                productError.message ||
+                  "Unable to load inventory products."
               );
             }
           }
@@ -329,7 +397,10 @@ export default function WarehouseLocationsPage() {
     };
   }, [loadProducts]);
 
-  // Load rack and bin data whenever the selected warehouse changes.
+  /* =======================================================
+     LOAD LOCATIONS ON WAREHOUSE CHANGE
+  ======================================================= */
+
   useEffect(() => {
     let cancelled = false;
 
@@ -372,7 +443,10 @@ export default function WarehouseLocationsPage() {
     };
   }, [warehouseId, canView]);
 
-  // Close product dropdown when clicking outside the search area.
+  /* =======================================================
+     CLOSE PRODUCT DROPDOWN
+  ======================================================= */
+
   useEffect(() => {
     function handleOutsideClick(event) {
       if (
@@ -397,6 +471,10 @@ export default function WarehouseLocationsPage() {
       document.removeEventListener("keydown", handleEscape);
     };
   }, []);
+
+  /* =======================================================
+     DERIVED DATA
+  ======================================================= */
 
   const stats = useMemo(() => {
     const allBins = racks.flatMap((rack) => rack.bins || []);
@@ -468,22 +546,35 @@ export default function WarehouseLocationsPage() {
   );
 
   const selectedRack = useMemo(
-    () => racks.find((rack) => String(rack.id) === String(stockForm.rackId)),
+    () =>
+      racks.find(
+        (rack) => String(rack.id) === String(stockForm.rackId)
+      ),
     [racks, stockForm.rackId]
   );
 
   const availableBins =
     selectedRack?.bins?.filter((bin) => bin.is_active) || [];
 
+  const selectedWarehouse = warehouses.find(
+    (warehouse) => String(warehouse.id) === String(warehouseId)
+  );
+
+  /* =======================================================
+     RESET HELPERS
+  ======================================================= */
+
   function resetRack() {
     setRackForm(emptyRack);
     setEditingRackId(null);
+    setShowRackForm(false);
   }
 
   function resetBin() {
     setBinForm(emptyBin);
     setEditingBinId(null);
     setSelectedRackId("");
+    setShowBinForm(false);
   }
 
   function resetStock() {
@@ -493,6 +584,10 @@ export default function WarehouseLocationsPage() {
     setShowProductDropdown(false);
     setSearchMode("manual");
   }
+
+  /* =======================================================
+     PRODUCT SELECTION
+  ======================================================= */
 
   function selectProduct(product) {
     setSelectedProduct(product);
@@ -544,11 +639,18 @@ export default function WarehouseLocationsPage() {
 
     if (exactProduct) {
       selectProduct(exactProduct);
+      setError("");
     } else {
       setShowProductDropdown(true);
-      setError("No exact SKU or barcode match found. Select a product below.");
+      setError(
+        "No exact SKU or barcode match found. Select a product below."
+      );
     }
   }
+
+  /* =======================================================
+     CREATE WAREHOUSE
+  ======================================================= */
 
   async function submitWarehouse(event) {
     event.preventDefault();
@@ -609,6 +711,7 @@ export default function WarehouseLocationsPage() {
       }
 
       setWarehouseForm(emptyWarehouse);
+      setShowWarehouseForm(false);
       setMessage(data.message || "Warehouse created successfully.");
     } catch (err) {
       setError(err.message || "Unable to create warehouse.");
@@ -616,6 +719,10 @@ export default function WarehouseLocationsPage() {
       setSaving(false);
     }
   }
+
+  /* =======================================================
+     CREATE / UPDATE RACK
+  ======================================================= */
 
   async function submitRack(event) {
     event.preventDefault();
@@ -666,6 +773,10 @@ export default function WarehouseLocationsPage() {
       setSaving(false);
     }
   }
+
+  /* =======================================================
+     CREATE / UPDATE BIN
+  ======================================================= */
 
   async function submitBin(event) {
     event.preventDefault();
@@ -722,6 +833,10 @@ export default function WarehouseLocationsPage() {
     }
   }
 
+  /* =======================================================
+     RECEIVE STOCK
+  ======================================================= */
+
   async function submitStock(event) {
     event.preventDefault();
 
@@ -747,7 +862,9 @@ export default function WarehouseLocationsPage() {
       !/^\d{1,11}(\.\d{1,3})?$/.test(String(stockForm.quantity)) ||
       Number(stockForm.quantity) <= 0
     ) {
-      setError("Enter a valid quantity greater than zero (up to 3 decimals).");
+      setError(
+        "Enter a valid quantity greater than zero (up to 3 decimals)."
+      );
       return;
     }
 
@@ -785,6 +902,7 @@ export default function WarehouseLocationsPage() {
 
       setMessage(data.message || "Stock added successfully.");
       resetStock();
+      setShowStockForm(false);
 
       await loadLocations(warehouseId);
       await loadProducts();
@@ -794,6 +912,10 @@ export default function WarehouseLocationsPage() {
       setSaving(false);
     }
   }
+
+  /* =======================================================
+     UPDATE RACK / BIN STATUS
+  ======================================================= */
 
   async function updateStatus(type, item) {
     if (!canUpdate) {
@@ -834,7 +956,9 @@ export default function WarehouseLocationsPage() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || `Unable to update ${label} status.`);
+        throw new Error(
+          data.message || `Unable to update ${label} status.`
+        );
       }
 
       setMessage(data.message || `${label} status updated successfully.`);
@@ -845,6 +969,10 @@ export default function WarehouseLocationsPage() {
       setBusyId(null);
     }
   }
+
+  /* =======================================================
+     EDIT RACK / BIN
+  ======================================================= */
 
   function editRack(rack) {
     if (!canUpdate) {
@@ -860,7 +988,13 @@ export default function WarehouseLocationsPage() {
       name: rack.name || "",
     });
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setShowRackForm(true);
+
+    setTimeout(() => {
+      document
+        .getElementById("rack-form")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 50);
   }
 
   function editBin(bin) {
@@ -879,8 +1013,18 @@ export default function WarehouseLocationsPage() {
       name: bin.name || "",
     });
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setShowBinForm(true);
+
+    setTimeout(() => {
+      document
+        .getElementById("bin-form")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 50);
   }
+
+  /* =======================================================
+     REFRESH
+  ======================================================= */
 
   async function refresh() {
     if (refreshing || !warehouseId || !canView) return;
@@ -896,6 +1040,7 @@ export default function WarehouseLocationsPage() {
       }
 
       await Promise.all(tasks);
+      setMessage("Warehouse locations refreshed.");
     } catch (err) {
       setError(err.message || "Unable to refresh data.");
     } finally {
@@ -903,15 +1048,20 @@ export default function WarehouseLocationsPage() {
     }
   }
 
-  const totalLocations = stats.totalRacks + stats.totalBins;
+  /* =======================================================
+     LOADING / ACCESS STATES
+  ======================================================= */
 
   if (permissionLoading || loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <div className="rounded-2xl border border-slate-200 bg-white px-8 py-7 text-center shadow-sm">
-          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
-          <p className="mt-4 text-sm font-semibold text-slate-700">
-            Loading warehouse permissions and data...
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
+          <p className="mt-4 text-sm font-semibold text-slate-800">
+            Loading warehouse data
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Checking permissions and storage locations...
           </p>
         </div>
       </main>
@@ -922,8 +1072,10 @@ export default function WarehouseLocationsPage() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
         <div className="w-full max-w-lg rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
-          <h1 className="text-xl font-bold text-slate-900">Access Denied</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-600">
+          <h1 className="text-xl font-bold text-slate-900">
+            Access Denied
+          </h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">
             You do not have permission to view warehouse locations. Contact
             your administrator if you need access.
           </p>
@@ -935,21 +1087,39 @@ export default function WarehouseLocationsPage() {
     );
   }
 
-  return (
-    <main className="min-h-screen bg-slate-50 px-3 py-5 text-slate-800 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-7xl space-y-6">
-        {/* PAGE NAVIGATION */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href="/dashboard/warehouses" className={secondaryButton}>
-            Back to Warehouse
-          </Link>
+  /* =========================================================
+     PAGE UI
+  ========================================================= */
 
-          <span className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">
-            {totalLocations} Total Locations
-          </span>
+  return (
+    <main className="min-h-screen bg-slate-50 px-3 py-5 text-slate-800 sm:px-5 lg:px-7">
+      <div className="mx-auto max-w-7xl space-y-5">
+
+        {/* PAGE HEADER */}
+
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                Warehouse Locations
+              </h1>
+              <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-bold text-blue-700">
+                MANAGEMENT
+              </span>
+            </div>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Manage warehouses, storage racks, bins and stock receiving.
+            </p>
+          </div>
+
+          <Link href="/dashboard/warehouses" className={secondaryButton}>
+            Back to Warehouses
+          </Link>
         </div>
 
         {/* NOTIFICATIONS */}
+
         {error && (
           <Alert type="error" onClose={() => setError("")}>
             {error}
@@ -962,23 +1132,16 @@ export default function WarehouseLocationsPage() {
           </Alert>
         )}
 
-        {/* WAREHOUSE SELECTION AND CREATION */}
-        <section className={sectionClass}>
-          <div className={sectionHeaderClass}>
-            <h2 className="text-lg font-bold text-slate-900">
-              Warehouse Selection
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Select an existing warehouse or create a new warehouse if
-              authorized.
-            </p>
-          </div>
+        {/* WAREHOUSE SELECTOR */}
 
-          <div className="grid gap-5 p-5 sm:p-7 lg:grid-cols-2">
-            {/* EXISTING WAREHOUSE */}
-            <div>
-              <label htmlFor="warehouse-select" className={labelClass}>
-                Existing Warehouse
+        <section className={sectionClass}>
+          <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div className="min-w-0 flex-1">
+              <label
+                htmlFor="warehouse-select"
+                className="mb-1 block text-xs font-bold text-slate-600"
+              >
+                CURRENT WAREHOUSE
               </label>
 
               <select
@@ -993,8 +1156,8 @@ export default function WarehouseLocationsPage() {
                   setError("");
                   setSearch("");
                 }}
-                className={inputClass}
-                disabled={loading || warehouses.length === 0}
+                className={`${inputClass} max-w-xl font-semibold`}
+                disabled={warehouses.length === 0}
               >
                 <option value="">Select warehouse</option>
 
@@ -1005,204 +1168,334 @@ export default function WarehouseLocationsPage() {
                   </option>
                 ))}
               </select>
-
-              <p className="mt-2 text-xs text-slate-500">
-                Select a warehouse to view its racks and bins. Stock receipt
-                also requires warehouse access.
-              </p>
-
-              {warehouses.length === 0 && (
-                <p className="mt-3 text-sm text-amber-700">
-                  No warehouses are currently available.
-                  {canCreate
-                    ? " Create a warehouse using the form."
-                    : " Contact your administrator if you need access."}
-                </p>
-              )}
             </div>
 
-            {/* CREATE WAREHOUSE — warehouses.create */}
-            {canCreate && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5">
-                <h3 className="text-base font-bold text-slate-900">
-                  Register New Warehouse
-                </h3>
+            <div className="flex flex-wrap gap-2">
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWarehouseForm((value) => !value);
+                    setShowRackForm(false);
+                    setShowBinForm(false);
+                    setShowStockForm(false);
+                  }}
+                  className={secondaryButton}
+                >
+                  New Warehouse
+                </button>
+              )}
 
-                <p className="mt-1 text-sm text-slate-500">
-                  Enter the details below to create a new warehouse.
-                </p>
-
-                <form onSubmit={submitWarehouse} className="mt-5 space-y-4">
-                  <div>
-                    <label htmlFor="new-warehouse-name" className={labelClass}>
-                      Warehouse Name *
-                    </label>
-                    <input
-                      id="new-warehouse-name"
-                      className={inputClass}
-                      placeholder="Enter warehouse name"
-                      value={warehouseForm.name}
-                      onChange={(event) =>
-                        setWarehouseForm((current) => ({
-                          ...current,
-                          name: event.target.value,
-                        }))
-                      }
-                      required
-                      maxLength={150}
-                      disabled={saving}
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="new-warehouse-code" className={labelClass}>
-                      Warehouse Code *
-                    </label>
-                    <input
-                      id="new-warehouse-code"
-                      className={`${inputClass} uppercase`}
-                      placeholder="e.g. WH-001"
-                      value={warehouseForm.code}
-                      onChange={(event) =>
-                        setWarehouseForm((current) => ({
-                          ...current,
-                          code: event.target.value.toUpperCase(),
-                        }))
-                      }
-                      required
-                      maxLength={30}
-                      disabled={saving}
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="new-warehouse-address"
-                      className={labelClass}
-                    >
-                      Address
-                    </label>
-                    <input
-                      id="new-warehouse-address"
-                      className={inputClass}
-                      placeholder="Warehouse address (optional)"
-                      value={warehouseForm.address}
-                      onChange={(event) =>
-                        setWarehouseForm((current) => ({
-                          ...current,
-                          address: event.target.value,
-                        }))
-                      }
-                      maxLength={1000}
-                      disabled={saving}
-                    />
-                  </div>
-
-                  <div className="flex justify-end border-t border-slate-200 pt-4">
-                    <button
-                      type="submit"
-                      className={primaryButton}
-                      disabled={saving}
-                    >
-                      {saving ? "Creating..." : "Create Warehouse"}
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
+              {canCreate && warehouseId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetRack();
+                    resetBin();
+                    setShowRackForm(true);
+                    setShowBinForm(false);
+                    setShowWarehouseForm(false);
+                    setShowStockForm(false);
+                  }}
+                  className={primaryButton}
+                >
+                  Add Rack
+                </button>
+              )}
+            </div>
           </div>
+
+          {selectedWarehouse && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-500">
+              <span>
+                <strong className="text-slate-700">Warehouse:</strong>{" "}
+                {selectedWarehouse.name}
+              </span>
+
+              <span>
+                <strong className="text-slate-700">Code:</strong>{" "}
+                {selectedWarehouse.code}
+              </span>
+
+              <span>
+                <strong className="text-slate-700">Status:</strong>{" "}
+                {selectedWarehouse.is_active ? "Active" : "Inactive"}
+              </span>
+            </div>
+          )}
+
+          {!warehouseId && warehouses.length === 0 && (
+            <div className="border-t border-slate-100 px-5 py-5">
+              <p className="text-sm text-amber-700">
+                No warehouses are currently available.
+                {canCreate
+                  ? " Create your first warehouse below."
+                  : " Contact your administrator if you need access."}
+              </p>
+            </div>
+          )}
         </section>
+
+        {/* CREATE WAREHOUSE FORM */}
+
+        {canCreate && showWarehouseForm && (
+          <section className={sectionClass}>
+            <SectionHeading
+              title="Register New Warehouse"
+              description="Enter the basic details for your new warehouse."
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWarehouseForm(false);
+                    setWarehouseForm(emptyWarehouse);
+                  }}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Close
+                </button>
+              }
+            />
+
+            <form
+              onSubmit={submitWarehouse}
+              className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5"
+            >
+              <Field label="Warehouse Name" required>
+                <input
+                  className={inputClass}
+                  placeholder="e.g. Main Warehouse"
+                  value={warehouseForm.name}
+                  onChange={(event) =>
+                    setWarehouseForm((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
+                  }
+                  required
+                  maxLength={150}
+                  disabled={saving}
+                />
+              </Field>
+
+              <Field label="Warehouse Code" required>
+                <input
+                  className={`${inputClass} uppercase`}
+                  placeholder="e.g. WH-001"
+                  value={warehouseForm.code}
+                  onChange={(event) =>
+                    setWarehouseForm((current) => ({
+                      ...current,
+                      code: event.target.value.toUpperCase(),
+                    }))
+                  }
+                  required
+                  maxLength={30}
+                  disabled={saving}
+                />
+              </Field>
+
+              <div className="sm:col-span-2">
+                <Field label="Address" optional>
+                  <input
+                    className={inputClass}
+                    placeholder="Enter warehouse address"
+                    value={warehouseForm.address}
+                    onChange={(event) =>
+                      setWarehouseForm((current) => ({
+                        ...current,
+                        address: event.target.value,
+                      }))
+                    }
+                    maxLength={1000}
+                    disabled={saving}
+                  />
+                </Field>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4 sm:col-span-2">
+                <button
+                  type="button"
+                  className={secondaryButton}
+                  onClick={() => {
+                    setShowWarehouseForm(false);
+                    setWarehouseForm(emptyWarehouse);
+                  }}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  className={primaryButton}
+                  disabled={saving}
+                >
+                  {saving ? "Creating..." : "Create Warehouse"}
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
 
         {/* STATISTICS */}
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard
-            title="Total Racks"
-            value={stats.totalRacks}
-            description="All registered storage racks"
-            color="blue"
-          />
-          <StatCard
-            title="Active Racks"
-            value={stats.activeRacks}
-            description="Currently available racks"
-            color="emerald"
-          />
-          <StatCard
-            title="Total Bins"
-            value={stats.totalBins}
-            description="All registered storage bins"
-            color="blue"
-          />
-          <StatCard
-            title="Inactive Locations"
-            value={stats.inactive}
-            description="Inactive racks and bins"
-            color="slate"
-          />
-        </section>
 
-        {/* RACK AND BIN FORMS */}
-        <section className="grid gap-6 xl:grid-cols-2">
-          {/* RACK FORM */}
-          {(canCreate || (editingRackId && canUpdate)) && (
+        
+
+        {/* QUICK ACTIONS */}
+
+        {warehouseId && (
+          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {canCreate && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetRack();
+                  setShowRackForm((value) => !value);
+                  setShowBinForm(false);
+                  setShowStockForm(false);
+                }}
+                className={`flex items-center justify-between gap-3 rounded-2xl border bg-white p-4 text-left transition hover:border-blue-300 hover:shadow-sm ${
+                  showRackForm
+                    ? "border-blue-300 ring-2 ring-blue-500/10"
+                    : "border-slate-200"
+                }`}
+              >
+                <span>
+                  <span className="block text-sm font-bold text-slate-800">
+                    Create Rack
+                  </span>
+                  <span className="mt-1 block text-xs text-slate-500">
+                    Add a storage rack
+                  </span>
+                </span>
+                <span className="text-xs font-semibold text-blue-700">
+                  Create
+                </span>
+              </button>
+            )}
+
+            {canCreate && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetBin();
+                  setShowBinForm((value) => !value);
+                  setShowRackForm(false);
+                  setShowStockForm(false);
+                }}
+                className={`flex items-center justify-between gap-3 rounded-2xl border bg-white p-4 text-left transition hover:border-blue-300 hover:shadow-sm ${
+                  showBinForm
+                    ? "border-blue-300 ring-2 ring-blue-500/10"
+                    : "border-slate-200"
+                }`}
+              >
+                <span>
+                  <span className="block text-sm font-bold text-slate-800">
+                    Create Bin
+                  </span>
+                  <span className="mt-1 block text-xs text-slate-500">
+                    Add a bin inside a rack
+                  </span>
+                </span>
+                <span className="text-xs font-semibold text-blue-700">
+                  Create
+                </span>
+              </button>
+            )}
+
+            {canReceiveStock && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStockForm((value) => !value);
+                  setShowRackForm(false);
+                  setShowBinForm(false);
+                }}
+                className={`flex items-center justify-between gap-3 rounded-2xl border bg-white p-4 text-left transition hover:border-emerald-300 hover:shadow-sm ${
+                  showStockForm
+                    ? "border-emerald-300 ring-2 ring-emerald-500/10"
+                    : "border-slate-200"
+                }`}
+              >
+                <span>
+                  <span className="block text-sm font-bold text-slate-800">
+                    Receive Stock
+                  </span>
+                  <span className="mt-1 block text-xs text-slate-500">
+                    Add inventory to a bin
+                  </span>
+                </span>
+                <span className="text-xs font-semibold text-emerald-700">
+                  Receive
+                </span>
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* RACK FORM */}
+
+        {(canCreate || (editingRackId && canUpdate)) &&
+          showRackForm && (
             <section id="rack-form" className={sectionClass}>
-              <div className={sectionHeaderClass}>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {editingRackId ? "Edit Storage Rack" : "Create New Rack"}
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  {editingRackId
-                    ? "Update the selected rack details."
-                    : "Add a rack to the selected warehouse."}
-                </p>
-              </div>
+              <SectionHeading
+                title={editingRackId ? "Update Rack" : "Create New Rack"}
+                description={
+                  editingRackId
+                    ? "Update the selected rack information."
+                    : "Create a rack inside the selected warehouse."
+                }
+                action={
+                  <button
+                    type="button"
+                    onClick={resetRack}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  >
+                    Close
+                  </button>
+                }
+              />
 
-              <form onSubmit={submitRack} className="p-5 sm:p-7">
-                <div className="grid gap-5">
-                  <div>
-                    <label htmlFor="rack-code" className={labelClass}>
-                      Rack Code <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="rack-code"
-                      className={`${inputClass} uppercase`}
-                      placeholder="e.g. R-01"
-                      value={rackForm.code}
-                      onChange={(event) =>
-                        setRackForm((current) => ({
-                          ...current,
-                          code: event.target.value.toUpperCase(),
-                        }))
-                      }
-                      required
-                      maxLength={30}
-                      disabled={saving || !warehouseId}
-                    />
-                  </div>
+              <form
+                onSubmit={submitRack}
+                className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5"
+              >
+                <Field label="Rack Code" required>
+                  <input
+                    className={`${inputClass} uppercase`}
+                    placeholder="e.g. R-01"
+                    value={rackForm.code}
+                    onChange={(event) =>
+                      setRackForm((current) => ({
+                        ...current,
+                        code: event.target.value.toUpperCase(),
+                      }))
+                    }
+                    required
+                    maxLength={30}
+                    disabled={saving || !warehouseId}
+                  />
+                </Field>
 
-                  <div>
-                    <label htmlFor="rack-name" className={labelClass}>
-                      Rack Name <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="rack-name"
-                      className={inputClass}
-                      placeholder="e.g. Main Storage Rack"
-                      value={rackForm.name}
-                      onChange={(event) =>
-                        setRackForm((current) => ({
-                          ...current,
-                          name: event.target.value,
-                        }))
-                      }
-                      required
-                      maxLength={100}
-                      disabled={saving || !warehouseId}
-                    />
-                  </div>
-                </div>
+                <Field label="Rack Name" required>
+                  <input
+                    className={inputClass}
+                    placeholder="e.g. Main Storage Rack"
+                    value={rackForm.name}
+                    onChange={(event) =>
+                      setRackForm((current) => ({
+                        ...current,
+                        name: event.target.value,
+                      }))
+                    }
+                    required
+                    maxLength={100}
+                    disabled={saving || !warehouseId}
+                  />
+                </Field>
 
-                <div className="mt-6 flex flex-wrap gap-3 border-t border-slate-100 pt-5">
+                <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4 sm:col-span-2">
                   <button
                     type="submit"
                     className={primaryButton}
@@ -1219,168 +1512,166 @@ export default function WarehouseLocationsPage() {
                         : "Create Rack"}
                   </button>
 
-                  {editingRackId && (
-                    <button
-                      type="button"
-                      onClick={resetRack}
-                      className={secondaryButton}
-                      disabled={saving}
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={resetRack}
+                    className={secondaryButton}
+                    disabled={saving}
+                  >
+                    Cancel
+                  </button>
                 </div>
               </form>
             </section>
           )}
 
-          {/* BIN FORM */}
-          {(canCreate || (editingBinId && canUpdate)) && (
-            <section id="bin-form" className={sectionClass}>
-              <div className={sectionHeaderClass}>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {editingBinId ? "Edit Storage Bin" : "Create New Bin"}
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Assign a bin to an active rack in the selected warehouse.
-                </p>
-              </div>
+        {/* BIN FORM */}
 
-              <form onSubmit={submitBin} className="p-5 sm:p-7">
-                <div className="grid gap-5">
-                  <div>
-                    <label htmlFor="parent-rack" className={labelClass}>
-                      Parent Rack <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      id="parent-rack"
-                      className={inputClass}
-                      value={selectedRackId}
-                      onChange={(event) =>
-                        setSelectedRackId(event.target.value)
-                      }
-                      required
-                      disabled={
-                        Boolean(editingBinId) || saving || !warehouseId
-                      }
-                    >
-                      <option value="">Select rack</option>
-                      {racks
-                        .filter(
-                          (rack) =>
-                            rack.is_active ||
-                            String(rack.id) === String(selectedRackId)
-                        )
-                        .map((rack) => (
-                          <option key={rack.id} value={rack.id}>
-                            {rack.code} - {rack.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
+        {(canCreate || (editingBinId && canUpdate)) && showBinForm && (
+          <section id="bin-form" className={sectionClass}>
+            <SectionHeading
+              title={editingBinId ? "Update Bin" : "Create New Bin"}
+              description="Select the parent rack and enter the bin details."
+              action={
+                <button
+                  type="button"
+                  onClick={resetBin}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Close
+                </button>
+              }
+            />
 
-                  <div>
-                    <label htmlFor="bin-code" className={labelClass}>
-                      Bin Code <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="bin-code"
-                      className={`${inputClass} uppercase`}
-                      placeholder="e.g. B-01"
-                      value={binForm.code}
-                      onChange={(event) =>
-                        setBinForm((current) => ({
-                          ...current,
-                          code: event.target.value.toUpperCase(),
-                        }))
-                      }
-                      required
-                      maxLength={30}
-                      disabled={saving || !warehouseId}
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="bin-name" className={labelClass}>
-                      Bin Name
-                      <span className="ml-2 text-xs font-normal text-slate-400">
-                        (Optional)
-                      </span>
-                    </label>
-                    <input
-                      id="bin-name"
-                      className={inputClass}
-                      placeholder="e.g. Premium Tyres"
-                      value={binForm.name}
-                      onChange={(event) =>
-                        setBinForm((current) => ({
-                          ...current,
-                          name: event.target.value,
-                        }))
-                      }
-                      maxLength={100}
-                      disabled={saving || !warehouseId}
-                    />
-                  </div>
-                </div>
-
-                <div className="mt-6 flex flex-wrap gap-3 border-t border-slate-100 pt-5">
-                  <button
-                    type="submit"
-                    className={primaryButton}
+            <form
+              onSubmit={submitBin}
+              className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5"
+            >
+              <div className="sm:col-span-2">
+                <Field label="Parent Rack" required>
+                  <select
+                    className={inputClass}
+                    value={selectedRackId}
+                    onChange={(event) =>
+                      setSelectedRackId(event.target.value)
+                    }
+                    required
                     disabled={
-                      saving ||
-                      !warehouseId ||
-                      !selectedRackId ||
-                      !(editingBinId ? canUpdate : canCreate)
+                      Boolean(editingBinId) || saving || !warehouseId
                     }
                   >
-                    {saving
-                      ? "Saving..."
-                      : editingBinId
-                        ? "Update Bin"
-                        : "Create Bin"}
-                  </button>
+                    <option value="">Select parent rack</option>
 
-                  {editingBinId && (
-                    <button
-                      type="button"
-                      onClick={resetBin}
-                      className={secondaryButton}
-                      disabled={saving}
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
-                </div>
-              </form>
-            </section>
-          )}
-        </section>
+                    {racks
+                      .filter(
+                        (rack) =>
+                          rack.is_active ||
+                          String(rack.id) === String(selectedRackId)
+                      )
+                      .map((rack) => (
+                        <option key={rack.id} value={rack.id}>
+                          {rack.code} - {rack.name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+              </div>
 
-        {/* STOCK FORM */}
-        {canReceiveStock && (
+              <Field label="Bin Code" required>
+                <input
+                  className={`${inputClass} uppercase`}
+                  placeholder="e.g. B-01"
+                  value={binForm.code}
+                  onChange={(event) =>
+                    setBinForm((current) => ({
+                      ...current,
+                      code: event.target.value.toUpperCase(),
+                    }))
+                  }
+                  required
+                  maxLength={30}
+                  disabled={saving || !warehouseId}
+                />
+              </Field>
+
+              <Field label="Bin Name" optional>
+                <input
+                  className={inputClass}
+                  placeholder="e.g. Premium Tyres"
+                  value={binForm.name}
+                  onChange={(event) =>
+                    setBinForm((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
+                  }
+                  maxLength={100}
+                  disabled={saving || !warehouseId}
+                />
+              </Field>
+
+              <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4 sm:col-span-2">
+                <button
+                  type="submit"
+                  className={primaryButton}
+                  disabled={
+                    saving ||
+                    !warehouseId ||
+                    !selectedRackId ||
+                    !(editingBinId ? canUpdate : canCreate)
+                  }
+                >
+                  {saving
+                    ? "Saving..."
+                    : editingBinId
+                      ? "Update Bin"
+                      : "Create Bin"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={resetBin}
+                  className={secondaryButton}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {/* RECEIVE STOCK FORM */}
+
+        {canReceiveStock && showStockForm && (
           <section className={sectionClass}>
-            <div className={sectionHeaderClass}>
-              <h2 className="text-lg font-bold text-slate-900">
-                Add Stock to Warehouse
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Search for an inventory product manually or enter its SKU or
-                barcode to select it.
-              </p>
-            </div>
+            <SectionHeading
+              title="Receive Stock"
+              description="Select a product, storage location and quantity to receive inventory."
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetStock();
+                    setShowStockForm(false);
+                  }}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Close
+                </button>
+              }
+            />
 
-            <form onSubmit={submitStock} className="space-y-5 p-5 sm:p-7">
+            <form onSubmit={submitStock} className="space-y-5 p-4 sm:p-5">
               {/* PRODUCT SEARCH */}
+
               <div ref={productSearchContainerRef} className="relative">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-                  <label
-                    htmlFor="stock-product-search"
-                    className={labelClass}
-                  >
-                    Product Search <span className="text-rose-500">*</span>
-                  </label>
+                  <Field label="Select Product" required>
+                    <span className="text-xs font-normal text-slate-400">
+                      Search by name, SKU or barcode.
+                    </span>
+                  </Field>
 
                   <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-1">
                     <button
@@ -1429,13 +1720,12 @@ export default function WarehouseLocationsPage() {
 
                 <div className="relative">
                   <input
-                    id="stock-product-search"
                     type="search"
                     autoComplete="off"
-                    className={`${inputClass} pr-12`}
+                    className={`${inputClass} pr-16`}
                     placeholder={
                       searchMode === "barcode"
-                        ? "Scan or enter barcode / SKU..."
+                        ? "Scan or enter barcode / SKU and press Enter..."
                         : "Search product name, SKU or barcode..."
                     }
                     value={productSearch}
@@ -1472,14 +1762,14 @@ export default function WarehouseLocationsPage() {
                 </div>
 
                 {showProductDropdown && !selectedProduct && (
-                  <div className="absolute left-0 right-0 z-30 mt-2 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
+                  <div className="absolute left-0 right-0 z-30 mt-2 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
                     {filteredProducts.length === 0 ? (
                       <div className="p-5 text-center">
                         <p className="text-sm font-semibold text-slate-700">
                           No matching products
                         </p>
                         <p className="mt-1 text-xs text-slate-400">
-                          Try another product name, SKU or barcode.
+                          Try another name, SKU or barcode.
                         </p>
                       </div>
                     ) : (
@@ -1488,16 +1778,18 @@ export default function WarehouseLocationsPage() {
                           key={productId(product)}
                           type="button"
                           onClick={() => selectProduct(product)}
-                          className="flex w-full items-center justify-between gap-4 border-b border-slate-100 px-4 py-3 text-left transition last:border-b-0 hover:bg-blue-50"
+                          className="flex w-full items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 text-left transition last:border-b-0 hover:bg-blue-50"
                         >
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-slate-800">
                               {productName(product)}
                             </p>
+
                             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
                               <span>
                                 SKU: {productSku(product) || "N/A"}
                               </span>
+
                               {productBarcode(product) && (
                                 <span>
                                   Barcode: {productBarcode(product)}
@@ -1505,6 +1797,7 @@ export default function WarehouseLocationsPage() {
                               )}
                             </div>
                           </div>
+
                           <span className="shrink-0 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700">
                             Select
                           </span>
@@ -1517,19 +1810,22 @@ export default function WarehouseLocationsPage() {
                 {selectedProduct && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                     <div className="min-w-0">
-                      <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
                         Selected Product
                       </p>
+
                       <p className="mt-1 truncate text-sm font-bold text-slate-900">
                         {productName(selectedProduct)}
                       </p>
+
                       <p className="mt-1 text-xs text-slate-600">
                         SKU: {productSku(selectedProduct) || "N/A"}
                         {productBarcode(selectedProduct)
-                          ? ` · Barcode: ${productBarcode(selectedProduct)}`
+                          ? ` | Barcode: ${productBarcode(selectedProduct)}`
                           : ""}
                       </p>
                     </div>
+
                     <button
                       type="button"
                       onClick={clearSelectedProduct}
@@ -1541,108 +1837,115 @@ export default function WarehouseLocationsPage() {
                 )}
               </div>
 
-              {/* STOCK LOCATION AND QUANTITY */}
-              <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-                <div>
-                  <label htmlFor="stock-rack" className={labelClass}>
-                    Rack <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    id="stock-rack"
-                    className={inputClass}
-                    value={stockForm.rackId}
-                    onChange={(event) =>
-                      setStockForm((current) => ({
-                        ...current,
-                        rackId: event.target.value,
-                        binId: "",
-                      }))
-                    }
-                    required
-                    disabled={!warehouseId || saving}
-                  >
-                    <option value="">Select rack</option>
-                    {activeRacks.map((rack) => (
-                      <option key={rack.id} value={rack.id}>
-                        {rack.code} - {rack.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              {/* LOCATION */}
 
-                <div>
-                  <label htmlFor="stock-bin" className={labelClass}>
-                    Bin <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    id="stock-bin"
-                    className={inputClass}
-                    value={stockForm.binId}
-                    onChange={(event) =>
-                      setStockForm((current) => ({
-                        ...current,
-                        binId: event.target.value,
-                      }))
-                    }
-                    required
-                    disabled={!stockForm.rackId || saving}
-                  >
-                    <option value="">Select bin</option>
-                    {availableBins.map((bin) => (
-                      <option key={bin.id} value={bin.id}>
-                        {bin.code}
-                        {bin.name ? ` - ${bin.name}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Storage Location
+                </h3>
 
-                <div>
-                  <label htmlFor="stock-quantity" className={labelClass}>
-                    Quantity <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    id="stock-quantity"
-                    type="number"
-                    min="0.001"
-                    max="99999999999"
-                    step="0.001"
-                    className={inputClass}
-                    placeholder="Enter quantity"
-                    value={stockForm.quantity}
-                    onChange={(event) =>
-                      setStockForm((current) => ({
-                        ...current,
-                        quantity: event.target.value,
-                      }))
-                    }
-                    required
-                    disabled={!warehouseId || saving}
-                  />
-                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Rack" required>
+                    <select
+                      className={inputClass}
+                      value={stockForm.rackId}
+                      onChange={(event) =>
+                        setStockForm((current) => ({
+                          ...current,
+                          rackId: event.target.value,
+                          binId: "",
+                        }))
+                      }
+                      required
+                      disabled={!warehouseId || saving}
+                    >
+                      <option value="">Select rack</option>
 
-                <div>
-                  <label htmlFor="stock-notes" className={labelClass}>
-                    Notes
-                  </label>
-                  <input
-                    id="stock-notes"
-                    className={inputClass}
-                    placeholder="Optional notes"
-                    value={stockForm.notes}
-                    onChange={(event) =>
-                      setStockForm((current) => ({
-                        ...current,
-                        notes: event.target.value,
-                      }))
-                    }
-                    maxLength={5000}
-                    disabled={!warehouseId || saving}
-                  />
+                      {activeRacks.map((rack) => (
+                        <option key={rack.id} value={rack.id}>
+                          {rack.code} - {rack.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+
+                  <Field label="Bin" required>
+                    <select
+                      className={inputClass}
+                      value={stockForm.binId}
+                      onChange={(event) =>
+                        setStockForm((current) => ({
+                          ...current,
+                          binId: event.target.value,
+                        }))
+                      }
+                      required
+                      disabled={!stockForm.rackId || saving}
+                    >
+                      <option value="">Select bin</option>
+
+                      {availableBins.map((bin) => (
+                        <option key={bin.id} value={bin.id}>
+                          {bin.code}
+                          {bin.name ? ` - ${bin.name}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-5">
+              {/* QUANTITY AND NOTES */}
+
+              <div>
+                <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Stock Details
+                </h3>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    label="Quantity"
+                    required
+                    hint="Up to 3 decimal places."
+                  >
+                    <input
+                      type="number"
+                      min="0.001"
+                      max="99999999999"
+                      step="0.001"
+                      className={inputClass}
+                      placeholder="Enter quantity"
+                      value={stockForm.quantity}
+                      onChange={(event) =>
+                        setStockForm((current) => ({
+                          ...current,
+                          quantity: event.target.value,
+                        }))
+                      }
+                      required
+                      disabled={!warehouseId || saving}
+                    />
+                  </Field>
+
+                  <Field label="Notes" optional>
+                    <input
+                      className={inputClass}
+                      placeholder="Optional receiving notes"
+                      value={stockForm.notes}
+                      onChange={(event) =>
+                        setStockForm((current) => ({
+                          ...current,
+                          notes: event.target.value,
+                        }))
+                      }
+                      maxLength={5000}
+                      disabled={!warehouseId || saving}
+                    />
+                  </Field>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
                 <button
                   type="submit"
                   className={primaryButton}
@@ -1654,7 +1957,7 @@ export default function WarehouseLocationsPage() {
                     !stockForm.binId
                   }
                 >
-                  {saving ? "Processing..." : "Add Stock"}
+                  {saving ? "Processing..." : "Receive Stock"}
                 </button>
 
                 <button
@@ -1671,120 +1974,113 @@ export default function WarehouseLocationsPage() {
         )}
 
         {/* RACK AND BIN DIRECTORY */}
+
         <section className={sectionClass}>
-          <div className="flex flex-col justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:flex-row sm:items-center sm:px-7">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-bold text-slate-900">
-                  Rack and Bin Directory
-                </h2>
-                <span className="rounded-full border border-blue-100 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700">
-                  {filteredRacks.length}
-                </span>
-              </div>
-              <p className="mt-1 text-sm text-slate-500">
-                View and search warehouse storage locations.
-                {canUpdate
-                  ? " You can also edit and change their status."
-                  : ""}
-              </p>
+          <SectionHeading
+            title="Storage Directory"
+            description="Browse racks and their bins inside the selected warehouse."
+            action={
+              <button
+                type="button"
+                onClick={refresh}
+                disabled={refreshing || !warehouseId}
+                className={secondaryButton}
+              >
+                {refreshing ? "Refreshing..." : "Refresh"}
+              </button>
+            }
+          />
+
+          {/* SEARCH BAR */}
+
+          <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50/70 p-4 sm:flex-row sm:items-center">
+            <div className="flex-1">
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search rack code, rack name or bin..."
+                className={inputClass}
+                disabled={!warehouseId}
+              />
             </div>
 
-            <button
-              type="button"
-              onClick={refresh}
-              disabled={refreshing || !warehouseId}
-              className={secondaryButton}
-            >
-              {refreshing ? "Refreshing..." : "Refresh Data"}
-            </button>
-          </div>
-
-          {/* DIRECTORY SEARCH */}
-          <div className="grid gap-3 border-b border-slate-100 bg-slate-50/70 p-5 sm:grid-cols-[1fr_220px] sm:px-7">
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by rack code, rack name or bin..."
-              className={inputClass}
-              disabled={!warehouseId}
-            />
-            <div className="flex items-center rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-              {filteredRacks.length} matching racks
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-600 sm:min-w-40">
+              <span>Matching racks</span>
+              <strong className="text-sm text-slate-900">
+                {filteredRacks.length}
+              </strong>
             </div>
+
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                className="text-xs font-semibold text-blue-700 hover:text-blue-900"
+              >
+                Clear Search
+              </button>
+            )}
           </div>
 
           {/* DIRECTORY CONTENT */}
-          {loading ? (
-            <div className="space-y-4 p-6">
-              {[1, 2, 3].map((item) => (
-                <div
-                  key={item}
-                  className="animate-pulse rounded-xl border border-slate-200 bg-white p-5"
-                >
-                  <div className="h-4 w-1/3 rounded bg-slate-200" />
-                  <div className="mt-4 h-3 w-1/2 rounded bg-slate-200" />
-                  <div className="mt-5 h-16 rounded-lg bg-slate-100" />
-                </div>
-              ))}
-            </div>
-          ) : !warehouseId ? (
-            <div className="px-5 py-16 text-center">
-              <h3 className="text-base font-bold text-slate-900">
-                Select a Warehouse
-              </h3>
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
-                Choose a warehouse above to view its racks and bins.
-              </p>
-            </div>
+
+          {!warehouseId ? (
+            <EmptyState
+              title="Select a Warehouse"
+              description="Choose a warehouse above to view its racks and bins."
+            />
           ) : filteredRacks.length === 0 ? (
-            <div className="px-5 py-16 text-center">
-              <h3 className="text-base font-bold text-slate-900">
-                {search
+            <EmptyState
+              title={
+                search
                   ? "No Matching Locations Found"
-                  : "No Racks Created Yet"}
-              </h3>
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
-                {search
+                  : "No Racks Created Yet"
+              }
+              description={
+                search
                   ? "Try another rack code, rack name or bin search."
                   : canCreate
-                    ? "Use the Create New Rack form above to add your first rack."
-                    : "There are no racks in this warehouse yet."}
-              </p>
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  className={`${secondaryButton} mt-5`}
-                >
-                  Clear Search
-                </button>
-              )}
-            </div>
+                    ? "Create your first rack using the Add Rack action above."
+                    : "There are no racks in this warehouse yet."
+              }
+              action={
+                search ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className={secondaryButton}
+                  >
+                    Clear Search
+                  </button>
+                ) : null
+              }
+            />
           ) : (
-            <div className="space-y-4 p-4 sm:p-6">
+            <div className="space-y-3 p-3 sm:p-4">
               {filteredRacks.map((rack) => (
                 <article
                   key={rack.id}
-                  className="overflow-hidden rounded-2xl border border-slate-200 bg-white transition hover:border-blue-200 hover:shadow-md"
+                  className="overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:border-blue-200"
                 >
                   {/* RACK HEADER */}
-                  <div className="flex flex-col justify-between gap-4 border-b border-slate-100 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:p-5">
+
+                  <div className="flex flex-col justify-between gap-3 bg-slate-50/70 p-4 sm:flex-row sm:items-center">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <h3 className="text-base font-bold text-slate-900">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold text-slate-900">
                           {rack.code} - {rack.name}
                         </h3>
                         <StatusBadge active={rack.is_active} />
                       </div>
-                      <p className="mt-1 text-sm text-slate-500">
+
+                      <p className="mt-1 text-xs text-slate-500">
                         {rack.bins?.length || 0} storage bins
                       </p>
                     </div>
 
                     {canUpdate && (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                         <button
                           type="button"
                           onClick={() => editRack(rack)}
@@ -1798,11 +2094,9 @@ export default function WarehouseLocationsPage() {
                           type="button"
                           onClick={() => updateStatus("rack", rack)}
                           disabled={saving || busyId !== null}
-                          className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                            rack.is_active
-                              ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                              : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
-                          }`}
+                          className={
+                            rack.is_active ? dangerButton : secondaryButton
+                          }
                         >
                           {busyId === String(rack.id)
                             ? "Updating..."
@@ -1815,13 +2109,24 @@ export default function WarehouseLocationsPage() {
                   </div>
 
                   {/* BIN DIRECTORY */}
-                  <div className="p-4 sm:p-5">
+
+                  <div className="border-t border-slate-100 p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Storage Bins
+                      </h4>
+
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-600">
+                        {rack.bins?.length || 0} BINS
+                      </span>
+                    </div>
+
                     {!rack.bins?.length ? (
-                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-7 text-center">
-                        <h4 className="text-sm font-semibold text-slate-800">
-                          No Bins Available
-                        </h4>
-                        <p className="mt-1 text-sm text-slate-500">
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center">
+                        <p className="text-sm font-semibold text-slate-700">
+                          No bins available
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
                           This rack does not have any storage bins yet.
                         </p>
                       </div>
@@ -1830,27 +2135,29 @@ export default function WarehouseLocationsPage() {
                         {rack.bins.map((bin) => (
                           <div
                             key={bin.id}
-                            className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 transition hover:border-blue-200 hover:bg-blue-50/30"
+                            className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 transition hover:border-blue-200 hover:bg-blue-50/20"
                           >
                             <div className="min-w-0">
-                              <p className="font-bold text-slate-900">
+                              <p className="truncate text-sm font-bold text-slate-900">
                                 {bin.code}
                               </p>
-                              <p className="mt-1 truncate text-sm text-slate-500">
-                                {bin.name || "No description provided"}
+
+                              <p className="mt-0.5 truncate text-xs text-slate-500">
+                                {bin.name || "No description"}
                               </p>
-                              <div className="mt-3">
+
+                              <div className="mt-2">
                                 <StatusBadge active={bin.is_active} />
                               </div>
                             </div>
 
                             {canUpdate && (
-                              <div className="flex shrink-0 flex-col gap-2">
+                              <div className="flex shrink-0 flex-col gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => editBin(bin)}
                                   disabled={saving || busyId !== null}
-                                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
+                                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
                                 >
                                   Edit
                                 </button>
@@ -1859,10 +2166,10 @@ export default function WarehouseLocationsPage() {
                                   type="button"
                                   onClick={() => updateStatus("bin", bin)}
                                   disabled={saving || busyId !== null}
-                                  className={`rounded-lg px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition disabled:opacity-50 ${
                                     bin.is_active
-                                      ? "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                                      : "border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+                                      ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                      : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
                                   }`}
                                 >
                                   {busyId === String(bin.id)
@@ -1884,32 +2191,39 @@ export default function WarehouseLocationsPage() {
           )}
 
           {/* DIRECTORY FOOTER */}
-          <div className="flex flex-col justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-4 sm:flex-row sm:items-center sm:px-7">
-            <p className="text-xs font-medium text-slate-500">
+
+          <div className="flex flex-col justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-3 sm:flex-row sm:items-center">
+            <p className="text-xs text-slate-500">
               Showing{" "}
-              <span className="font-bold text-slate-800">
+              <strong className="text-slate-800">
                 {filteredRacks.length}
-              </span>{" "}
+              </strong>{" "}
               of{" "}
-              <span className="font-bold text-slate-800">{racks.length}</span>{" "}
+              <strong className="text-slate-800">{racks.length}</strong>{" "}
               racks
+              <span className="mx-2 text-slate-300">|</span>
+              <strong className="text-slate-800">{stats.totalBins}</strong>{" "}
+              total bins
             </p>
-            <p className="text-xs text-slate-400">
+
+            <p className="text-[11px] text-slate-400">
               Warehouse Location Management
             </p>
           </div>
         </section>
 
-        {/* PAGE FOOTER */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pb-3">
+        {/* FOOTER */}
+
+        <footer className="flex flex-wrap items-center justify-between gap-2 pb-4">
           <p className="text-xs text-slate-400">
-            Manage warehouses, racks, bins and stock availability.
+            TYRE ERP | Warehouse and Storage Management
           </p>
+
           <Link
             href="/dashboard/warehouses"
             className="text-xs font-semibold text-blue-700 transition hover:text-blue-900"
           >
-            Back to Warehouse
+            Back to Warehouse Management
           </Link>
         </footer>
       </div>

@@ -28,6 +28,16 @@ function getNumber(value) {
   return Number.isFinite(number) ? number : 0;
 }
 
+function roundQuantity(value) {
+  return Math.round(value * 1000) / 1000;
+}
+
+function formatQuantity(value) {
+  return getNumber(value).toLocaleString("en-US", {
+    maximumFractionDigits: 3,
+  });
+}
+
 function formatMoney(value, currency = "USD") {
   try {
     return new Intl.NumberFormat("en-US", {
@@ -40,16 +50,6 @@ function formatMoney(value, currency = "USD") {
   }
 }
 
-function formatDate(value) {
-  if (!value) return "—";
-
-  const date = new Date(value);
-
-  return Number.isNaN(date.getTime())
-    ? String(value)
-    : date.toLocaleString();
-}
-
 function makeRequestKey() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return crypto.randomUUID();
@@ -59,8 +59,7 @@ function makeRequestKey() {
     /[xy]/g,
     (character) => {
       const random = Math.floor(Math.random() * 16);
-      const value =
-        character === "x" ? random : (random & 3) | 8;
+      const value = character === "x" ? random : (random & 3) | 8;
 
       return value.toString(16);
     }
@@ -120,9 +119,7 @@ function Field({ label, hint, children }) {
 
       {children}
 
-      {hint && (
-        <p className="mt-1.5 text-xs text-slate-500">{hint}</p>
-      )}
+      {hint && <p className="mt-1.5 text-xs text-slate-500">{hint}</p>}
     </div>
   );
 }
@@ -134,9 +131,7 @@ function SectionHeader({ title, description, right }) {
         <h2 className="text-lg font-bold text-slate-900">{title}</h2>
 
         {description && (
-          <p className="mt-1 text-sm text-slate-500">
-            {description}
-          </p>
+          <p className="mt-1 text-sm text-slate-500">{description}</p>
         )}
       </div>
 
@@ -218,6 +213,34 @@ function SearchableDropdown({
     };
   }, []);
 
+  function choose(nextValue) {
+    onChange(nextValue);
+    setOpen(false);
+    setSearch("");
+  }
+
+  /* Enter selects an exact SKU/barcode match, or the only result.
+     This also supports USB barcode scanners. */
+  function handleSearchKeyDown(event) {
+    if (event.key !== "Enter") return;
+
+    event.preventDefault();
+
+    const term = search.trim().toLowerCase();
+
+    if (!term) return;
+
+    const exact = options.find((option) =>
+      option.exactTerms?.some(
+        (item) => String(item || "").trim().toLowerCase() === term
+      )
+    );
+
+    const match = exact || (filtered.length === 1 ? filtered[0] : null);
+
+    if (match) choose(match.value);
+  }
+
   return (
     <div ref={wrapperRef} className="relative min-w-0">
       {label && (
@@ -255,6 +278,7 @@ function SearchableDropdown({
               autoFocus
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={handleSearchKeyDown}
               placeholder="Type to search..."
               className={inputClass}
             />
@@ -270,11 +294,7 @@ function SearchableDropdown({
                 <button
                   key={`${option.value}-${option.label}`}
                   type="button"
-                  onClick={() => {
-                    onChange(option.value);
-                    setOpen(false);
-                    setSearch("");
-                  }}
+                  onClick={() => choose(option.value)}
                   className={`block w-full rounded-lg px-3 py-2.5 text-left text-sm hover:bg-slate-100 ${
                     String(value) === String(option.value)
                       ? "bg-slate-100 font-semibold text-slate-900"
@@ -305,9 +325,7 @@ export default function SalesPage() {
   const [chartAccounts, setChartAccounts] = useState([]);
   const [selectedPaymentAccountId, setSelectedPaymentAccountId] =
     useState("");
-
-  const [chartAccountsLoading, setChartAccountsLoading] =
-    useState(false);
+  const [chartAccountsLoading, setChartAccountsLoading] = useState(false);
   const [chartAccountsError, setChartAccountsError] = useState("");
 
   const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
@@ -317,6 +335,10 @@ export default function SalesPage() {
 
   const [bins, setBins] = useState([]);
   const [sales, setSales] = useState([]);
+
+  /* Which product the loaded stock belongs to, and any load error */
+  const [stockProductId, setStockProductId] = useState("");
+  const [stockError, setStockError] = useState("");
 
   /* CUSTOMER STATE */
 
@@ -351,9 +373,7 @@ export default function SalesPage() {
     revenue: 0,
   });
 
-  /* =======================================================
-     INLINE WAREHOUSE / RACK / BIN STATE
-  ======================================================= */
+  /* WAREHOUSE / RACK / BIN STATE */
 
   const [warehouseForm, setWarehouseForm] = useState({
     name: "",
@@ -375,13 +395,11 @@ export default function SalesPage() {
 
   const [popupRacks, setPopupRacks] = useState([]);
 
-  /* =======================================================
-     INLINE STOCK RECEIVING STATE
-  ======================================================= */
+  /* STOCK RECEIVING STATE (product comes from the top selector) */
 
   const [stockForm, setStockForm] = useState({
-    productId: "",
     warehouseId: "",
+    rackId: "",
     binId: "",
     quantity: "1",
     reference: "",
@@ -394,17 +412,9 @@ export default function SalesPage() {
   const [popupError, setPopupError] = useState("");
   const [popupSuccess, setPopupSuccess] = useState("");
 
-  /* =======================================================
-     BARCODE / SKU STATE
-  ======================================================= */
-
-  const [skuInput, setSkuInput] = useState("");
-  const [scannerOpen, setScannerOpen] = useState(false);
-  const [scannerError, setScannerError] = useState("");
-
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const scanTimerRef = useRef(null);
+  /* Ignore late responses from earlier selections */
+  const stockRequestRef = useRef(0);
+  const rackRequestRef = useRef({ popup: 0, stock: 0 });
 
   /* =======================================================
      PERMISSIONS
@@ -437,9 +447,8 @@ export default function SalesPage() {
 
   const selectedBin = useMemo(
     () =>
-      bins.find(
-        (bin) => String(bin.bin_id) === String(selectedBinId)
-      ) || null,
+      bins.find((bin) => String(bin.bin_id) === String(selectedBinId)) ||
+      null,
     [bins, selectedBinId]
   );
 
@@ -449,6 +458,48 @@ export default function SalesPage() {
         (customer) => String(customer.id) === String(selectedCustomerId)
       ) || null,
     [customers, selectedCustomerId]
+  );
+
+  const stockLoading =
+    Boolean(selectedProductId) &&
+    (salesLoading || stockProductId !== String(selectedProductId));
+
+  /* Warehouse totals: each bin counted once, accessible warehouses only */
+  const warehouseStock = useMemo(() => {
+    const accessible = new Map(
+      warehouses.map((warehouse) => [String(warehouse.id), warehouse])
+    );
+    const countedBins = new Set();
+    const totals = new Map();
+
+    for (const bin of bins) {
+      const warehouseId = String(bin.warehouse_id);
+      const binId = String(bin.bin_id);
+
+      if (!accessible.has(warehouseId) || countedBins.has(binId)) {
+        continue;
+      }
+
+      countedBins.add(binId);
+
+      totals.set(
+        warehouseId,
+        (totals.get(warehouseId) || 0) + getNumber(bin.sellable_quantity)
+      );
+    }
+
+    return Array.from(totals, ([id, total]) => ({
+      id,
+      name: accessible.get(id).name,
+      code: accessible.get(id).code,
+      quantity: roundQuantity(total),
+    }))
+      .filter((row) => row.quantity > 0)
+      .sort((a, b) => b.quantity - a.quantity);
+  }, [bins, warehouses]);
+
+  const totalStock = roundQuantity(
+    warehouseStock.reduce((sum, row) => sum + row.quantity, 0)
   );
 
   const availableQuantity = getNumber(selectedBin?.sellable_quantity);
@@ -488,6 +539,7 @@ export default function SalesPage() {
         searchText: `${product.name || ""} ${product.sku || ""} ${
           product.barcode || ""
         } ${product.id}`,
+        exactTerms: [product.sku, product.barcode],
       })),
     [products]
   );
@@ -504,12 +556,12 @@ export default function SalesPage() {
           value: String(bin.bin_id),
           label: `${bin.warehouse_name || "Warehouse"}${
             bin.rack_name ? ` / ${bin.rack_name}` : ""
-          } / ${bin.bin_code || bin.bin_name || `Bin ${bin.bin_id}`} - Available: ${getNumber(
-            bin.sellable_quantity
-          )}`,
-          searchText: `${bin.warehouse_name || ""} ${
-            bin.rack_name || ""
-          } ${bin.bin_code || ""} ${bin.bin_name || ""}`,
+          } / ${
+            bin.bin_code || bin.bin_name || `Bin ${bin.bin_id}`
+          } - Available: ${getNumber(bin.sellable_quantity)}`,
+          searchText: `${bin.warehouse_name || ""} ${bin.rack_name || ""} ${
+            bin.bin_code || ""
+          } ${bin.bin_name || ""}`,
         })),
     [bins, selectedWarehouseId]
   );
@@ -534,9 +586,7 @@ export default function SalesPage() {
         value: String(account.id),
         label: `${account.account_code || ""} - ${
           account.account_name || "Unnamed Account"
-        }${
-          account.account_type ? ` (${account.account_type})` : ""
-        }`,
+        }${account.account_type ? ` (${account.account_type})` : ""}`,
         searchText: [
           account.account_code,
           account.account_name,
@@ -548,6 +598,32 @@ export default function SalesPage() {
       })),
     [chartAccounts]
   );
+
+  const rackOptions = useMemo(
+    () =>
+      stockRacks.map((rack) => ({
+        value: String(rack.id),
+        label: `${rack.name || rack.code} (${rack.code})`,
+        searchText: `${rack.name} ${rack.code}`,
+      })),
+    [stockRacks]
+  );
+
+  const stockBinOptions = useMemo(() => {
+    const rack = stockRacks.find(
+      (item) => String(item.id) === String(stockForm.rackId)
+    );
+
+    return getArray(rack?.bins)
+      .filter(
+        (bin) => bin.is_active !== false && Number(bin.is_active) !== 0
+      )
+      .map((bin) => ({
+        value: String(bin.id),
+        label: `${bin.name || bin.code} (${bin.code})`,
+        searchText: `${bin.name} ${bin.code}`,
+      }));
+  }, [stockRacks, stockForm.rackId]);
 
   const filteredSales = useMemo(() => {
     const term = invoiceSearch.trim().toLowerCase();
@@ -592,14 +668,13 @@ export default function SalesPage() {
 
       const accounts = getArray(data.accounts, data.data);
 
-      const activePostingAccounts = accounts.filter((account) => {
-        return (
+      const activePostingAccounts = accounts.filter(
+        (account) =>
           Number(account.is_active) === 1 &&
           Number(account.is_group) === 0 &&
           Number(account.is_payment_account) === 1 &&
           String(account.account_type).toUpperCase() === "ASSET"
-        );
-      });
+      );
 
       setChartAccounts(activePostingAccounts);
 
@@ -684,20 +759,16 @@ export default function SalesPage() {
         );
       }
 
-      const productList = sortNewestFirst(
-        getArray(productsData.products)
-      );
+      const productList = sortNewestFirst(getArray(productsData.products));
 
       const customerList = getArray(customersData.customers).filter(
         (customer) =>
-          customer.is_active === true ||
-          Number(customer.is_active) === 1
+          customer.is_active === true || Number(customer.is_active) === 1
       );
 
       const warehouseList = getArray(warehousesData.warehouses).filter(
         (warehouse) =>
-          warehouse.is_active === true ||
-          Number(warehouse.is_active) === 1
+          warehouse.is_active === true || Number(warehouse.is_active) === 1
       );
 
       setProducts(productList);
@@ -707,37 +778,22 @@ export default function SalesPage() {
       setPermissions(
         Array.isArray(permissionsData)
           ? permissionsData
-          : getArray(
-              permissionsData.permissions,
-              permissionsData.data
-            )
+          : getArray(permissionsData.permissions, permissionsData.data)
       );
 
-      setSelectedWarehouseId((current) => {
-        if (
-          current &&
-          warehouseList.some(
-            (item) => String(item.id) === String(current)
-          )
-        ) {
-          return current;
-        }
+      setSelectedWarehouseId((current) =>
+        current &&
+        warehouseList.some((item) => String(item.id) === String(current))
+          ? current
+          : ""
+      );
 
-        return "";
-      });
-
-      setSelectedProductId((current) => {
-        if (
-          current &&
-          productList.some(
-            (item) => String(item.id) === String(current)
-          )
-        ) {
-          return current;
-        }
-
-        return "";
-      });
+      setSelectedProductId((current) =>
+        current &&
+        productList.some((item) => String(item.id) === String(current))
+          ? current
+          : ""
+      );
     } catch (err) {
       setError(err.message || "Unable to load Sales.");
     } finally {
@@ -753,95 +809,90 @@ export default function SalesPage() {
      LOAD PRODUCT STOCK AND SALES HISTORY
   ======================================================= */
 
-  const loadSalesData = useCallback(async (productId) => {
-    if (!productId) {
-      setBins([]);
-      setSales([]);
-      setSummary({
-        sale_count: 0,
-        units_sold: 0,
-        revenue: 0,
-      });
-      return;
-    }
+  const loadSalesData = useCallback(
+    async (productId, { keepPrice = false } = {}) => {
+      const requestId = ++stockRequestRef.current;
 
-    setSalesLoading(true);
-    setSalesError("");
-
-    try {
-      const response = await fetch(
-        `/api/inventory/${productId}/sales`,
-        { cache: "no-store" }
-      );
-
-      const data = await readJson(response);
-
-      if (!response.ok || !data.success) {
-        throw new Error(
-          data.message || "Unable to load product stock and sales."
-        );
+      if (!productId) {
+        setBins([]);
+        setSales([]);
+        setSummary({ sale_count: 0, units_sold: 0, revenue: 0 });
+        setStockProductId("");
+        setStockError("");
+        setSalesLoading(false);
+        return;
       }
 
-      const configuredSalePrice = Number(
-        data.product?.active_sale_price ??
-          data.product?.retail_price ??
-          data.product?.regular_price ??
-          0
-      );
+      setSalesLoading(true);
+      setSalesError("");
+      setStockError("");
 
-      setUnitPrice(
-        Number.isSafeInteger(configuredSalePrice) &&
-          configuredSalePrice >= 0
-          ? String(configuredSalePrice)
-          : ""
-      );
+      try {
+        const response = await fetch(`/api/inventory/${productId}/sales`, {
+          cache: "no-store",
+        });
 
-      const nextBins = getArray(data.bins, data.stockBins);
-      const nextSales = sortNewestFirst(
-        getArray(data.sales, data.history)
-      );
+        const data = await readJson(response);
 
-      setBins(nextBins);
-      setSales(nextSales);
+        if (requestId !== stockRequestRef.current) return;
 
-      setSummary(
-        data.summary || {
-          sale_count: 0,
-          units_sold: 0,
-          revenue: 0,
+        if (!response.ok || !data.success) {
+          throw new Error(
+            data.message || "Unable to load product stock and sales."
+          );
         }
-      );
 
-      setSelectedBinId((current) => {
-        const exists = nextBins.some(
-          (bin) => String(bin.bin_id) === String(current)
+        const configuredSalePrice = Number(
+          data.product?.active_sale_price ??
+            data.product?.retail_price ??
+            data.product?.regular_price ??
+            0
         );
 
-        return exists ? current : "";
-      });
-    } catch (err) {
-      setSalesError(
-        err.message || "Unable to load product sales information."
-      );
-      setBins([]);
-      setSales([]);
-    } finally {
-      setSalesLoading(false);
-    }
-  }, []);
+        if (!keepPrice) {
+          setUnitPrice(
+            Number.isSafeInteger(configuredSalePrice) &&
+              configuredSalePrice >= 0
+              ? String(configuredSalePrice)
+              : ""
+          );
+        }
+
+        const nextBins = getArray(data.bins, data.stockBins);
+
+        setBins(nextBins);
+        setSales(sortNewestFirst(getArray(data.sales, data.history)));
+        setSummary(
+          data.summary || { sale_count: 0, units_sold: 0, revenue: 0 }
+        );
+
+        setSelectedBinId((current) =>
+          nextBins.some((bin) => String(bin.bin_id) === String(current))
+            ? current
+            : ""
+        );
+      } catch (err) {
+        if (requestId !== stockRequestRef.current) return;
+
+        setStockError(
+          err.message || "Unable to load product stock information."
+        );
+        setBins([]);
+        setSales([]);
+      } finally {
+        if (requestId === stockRequestRef.current) {
+          setStockProductId(String(productId));
+          setSalesLoading(false);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (!selectedProductId) {
-      setBins([]);
-      setSales([]);
       setSelectedBinId("");
-
-      setSummary({
-        sale_count: 0,
-        units_sold: 0,
-        revenue: 0,
-      });
-
+      loadSalesData("");
       return;
     }
 
@@ -869,167 +920,30 @@ export default function SalesPage() {
   }, [selectedProductId, products, loadSalesData]);
 
   /* =======================================================
-     WAREHOUSE SELECTION
+     PRODUCT AND WAREHOUSE SELECTION
   ======================================================= */
+
+  function handleProductChange(value) {
+    if (String(value) === String(selectedProductId)) return;
+
+    setSelectedProductId(value);
+
+    /* Do not carry receiving details over to another product */
+    setStockForm((current) => ({
+      ...current,
+      quantity: "1",
+      reference: "",
+      notes: "",
+    }));
+    setPopupError("");
+    setPopupSuccess("");
+  }
 
   function handleWarehouseChange(value) {
     setSelectedWarehouseId(value);
     setSelectedBinId("");
     setSalesError("");
   }
-
-  /* =======================================================
-     SKU / BARCODE SEARCH
-  ======================================================= */
-
-  function findProductBySku(value) {
-    const term = String(value || "").trim().toLowerCase();
-
-    if (!term) {
-      setSalesError("Enter a product SKU or barcode.");
-      return;
-    }
-
-    const product = products.find(
-      (item) =>
-        String(item.sku || "").trim().toLowerCase() === term ||
-        String(item.barcode || "").trim().toLowerCase() === term
-    );
-
-    if (!product) {
-      setSalesError(`No product found for SKU/barcode: ${term}`);
-      return;
-    }
-
-    setSelectedProductId(String(product.id));
-    setSkuInput(product.sku || product.barcode || "");
-    setSalesError("");
-    setSuccess(`Product selected: ${product.name}`);
-  }
-
-  function handleSkuKeyDown(event) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      findProductBySku(skuInput);
-    }
-  }
-
-  /* =======================================================
-     BARCODE CAMERA SCANNER
-  ======================================================= */
-
-  const stopScanner = useCallback(() => {
-    if (scanTimerRef.current) {
-      clearInterval(scanTimerRef.current);
-      scanTimerRef.current = null;
-    }
-
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-
-    setScannerOpen(false);
-  }, []);
-
-  useEffect(() => {
-    if (!scannerOpen) return;
-
-    let cancelled = false;
-
-    async function startScanner() {
-      try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error(
-            "Camera access is not supported. Use the manual SKU field or a USB barcode scanner."
-          );
-        }
-
-        if (!("BarcodeDetector" in window)) {
-          throw new Error(
-            "This browser does not support camera barcode detection. Use the manual SKU field or a USB barcode scanner."
-          );
-        }
-
-        const detector = new window.BarcodeDetector({
-          formats: [
-            "ean_13",
-            "ean_8",
-            "upc_a",
-            "upc_e",
-            "code_128",
-            "code_39",
-            "qr_code",
-          ],
-        });
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: "environment" },
-          },
-          audio: false,
-        });
-
-        if (cancelled) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-
-        streamRef.current = stream;
-
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
-        }
-
-        scanTimerRef.current = setInterval(async () => {
-          if (!videoRef.current || videoRef.current.readyState < 2) {
-            return;
-          }
-
-          try {
-            const results = await detector.detect(videoRef.current);
-
-            if (results.length > 0) {
-              const code = results[0].rawValue;
-
-              if (code) {
-                setSkuInput(code);
-                stopScanner();
-                findProductBySku(code);
-              }
-            }
-          } catch {
-            // Continue scanning when a frame cannot be detected.
-          }
-        }, 350);
-      } catch (err) {
-        setScannerError(
-          err.message || "Unable to start barcode scanner."
-        );
-      }
-    }
-
-    startScanner();
-
-    return () => {
-      cancelled = true;
-
-      if (scanTimerRef.current) {
-        clearInterval(scanTimerRef.current);
-        scanTimerRef.current = null;
-      }
-
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-      }
-    };
-  }, [scannerOpen, stopScanner]);
 
   /* =======================================================
      CUSTOMER
@@ -1051,29 +965,24 @@ export default function SalesPage() {
     }
   }
 
-  function enableManualCustomer() {
-    setManualCustomer(true);
+  function clearCustomerFields() {
     setSelectedCustomerId("");
     setCustomerName("");
     setCustomerPhone("");
     setCustomerEmail("");
     setCustomerError("");
     setCustomerSuccess("");
+  }
+
+  function enableManualCustomer() {
+    setManualCustomer(true);
+    clearCustomerFields();
   }
 
   function useSavedCustomer() {
     setManualCustomer(false);
-    setSelectedCustomerId("");
-    setCustomerName("");
-    setCustomerPhone("");
-    setCustomerEmail("");
-    setCustomerError("");
-    setCustomerSuccess("");
+    clearCustomerFields();
   }
-
-  /* =======================================================
-     SAVE NEW CUSTOMER
-  ======================================================= */
 
   async function handleSaveCustomer() {
     if (!canCreateSale) {
@@ -1119,14 +1028,8 @@ export default function SalesPage() {
     try {
       const response = await fetch("/api/customers", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          name,
-          phone,
-          email,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, phone, email }),
       });
 
       const data = await readJson(response);
@@ -1136,10 +1039,7 @@ export default function SalesPage() {
       }
 
       const savedCustomer =
-        data.customer ||
-        data.data?.customer ||
-        data.data ||
-        null;
+        data.customer || data.data?.customer || data.data || null;
 
       if (!savedCustomer?.id) {
         throw new Error(
@@ -1183,7 +1083,8 @@ export default function SalesPage() {
 
       setManualCustomer(false);
       setCustomerSuccess(
-        data.message || "Customer saved successfully and selected for this sale."
+        data.message ||
+          "Customer saved successfully and selected for this sale."
       );
     } catch (err) {
       setCustomerError(err.message || "Unable to save customer.");
@@ -1220,19 +1121,14 @@ export default function SalesPage() {
     }
 
     if (
-      String(selectedBin.warehouse_id) !==
-      String(selectedWarehouseId)
+      String(selectedBin.warehouse_id) !== String(selectedWarehouseId)
     ) {
-      setSalesError(
-        "The selected bin does not belong to this warehouse."
-      );
+      setSalesError("The selected bin does not belong to this warehouse.");
       return;
     }
 
     if (!isWholeNumber(quantity, 1)) {
-      setSalesError(
-        "Quantity must be a whole number greater than zero."
-      );
+      setSalesError("Quantity must be a whole number greater than zero.");
       return;
     }
 
@@ -1264,9 +1160,7 @@ export default function SalesPage() {
     }
 
     if (!manualCustomer && !selectedCustomerId) {
-      setSalesError(
-        "Select a customer or enter a new customer."
-      );
+      setSalesError("Select a customer or enter a new customer.");
       return;
     }
 
@@ -1304,9 +1198,7 @@ export default function SalesPage() {
     }
 
     if (!selectedPaymentAccountId) {
-      setSalesError(
-        "Select a payment account from Chart of Accounts."
-      );
+      setSalesError("Select a payment account from Chart of Accounts.");
       return;
     }
 
@@ -1338,9 +1230,7 @@ export default function SalesPage() {
         `/api/inventory/${selectedProduct.id}/sales`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         }
       );
@@ -1356,15 +1246,8 @@ export default function SalesPage() {
       setQuantity("1");
       setDiscount("0");
       setNotes("");
-
-      setSelectedCustomerId("");
       setManualCustomer(false);
-
-      setCustomerName("");
-      setCustomerPhone("");
-      setCustomerEmail("");
-      setCustomerError("");
-      setCustomerSuccess("");
+      clearCustomerFields();
 
       await loadSalesData(selectedProduct.id);
     } catch (err) {
@@ -1379,13 +1262,11 @@ export default function SalesPage() {
   ======================================================= */
 
   async function loadRacks(warehouseId, target = "popup") {
-    if (!warehouseId) {
-      if (target === "stock") {
-        setStockRacks([]);
-      } else {
-        setPopupRacks([]);
-      }
+    const requestId = ++rackRequestRef.current[target];
+    const setList = target === "stock" ? setStockRacks : setPopupRacks;
 
+    if (!warehouseId) {
+      setList([]);
       return;
     }
 
@@ -1403,32 +1284,24 @@ export default function SalesPage() {
         throw new Error(data.message || "Unable to load racks.");
       }
 
-      const list = getArray(data.racks);
-
-      if (target === "stock") {
-        setStockRacks(list);
-      } else {
-        setPopupRacks(list);
+      if (requestId === rackRequestRef.current[target]) {
+        setList(getArray(data.racks));
       }
     } catch (err) {
-      setPopupError(err.message || "Unable to load racks.");
+      if (requestId === rackRequestRef.current[target]) {
+        setPopupError(err.message || "Unable to load racks.");
+      }
     }
   }
 
   useEffect(() => {
-    if (rackForm.warehouseId) {
-      loadRacks(rackForm.warehouseId, "popup");
-    } else {
-      setPopupRacks([]);
-    }
+    setPopupRacks([]);
+    loadRacks(rackForm.warehouseId, "popup");
   }, [rackForm.warehouseId]);
 
   useEffect(() => {
-    if (stockForm.warehouseId) {
-      loadRacks(stockForm.warehouseId, "stock");
-    } else {
-      setStockRacks([]);
-    }
+    setStockRacks([]);
+    loadRacks(stockForm.warehouseId, "stock");
   }, [stockForm.warehouseId]);
 
   /* =======================================================
@@ -1439,9 +1312,7 @@ export default function SalesPage() {
     event.preventDefault();
 
     if (!canCreateWarehouse) {
-      setPopupError(
-        "You do not have permission to create warehouses."
-      );
+      setPopupError("You do not have permission to create warehouses.");
       return;
     }
 
@@ -1457,9 +1328,7 @@ export default function SalesPage() {
     try {
       const response = await fetch("/api/warehouses", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: warehouseForm.name.trim(),
           code: warehouseForm.code.trim().toUpperCase(),
@@ -1475,9 +1344,7 @@ export default function SalesPage() {
 
       const created = data.warehouse;
 
-      setPopupSuccess(
-        data.message || "Warehouse created successfully."
-      );
+      setPopupSuccess(data.message || "Warehouse created successfully.");
 
       await loadData();
 
@@ -1485,23 +1352,20 @@ export default function SalesPage() {
         const newId = String(created.id);
 
         setSelectedWarehouseId(newId);
+        setSelectedBinId("");
 
-        setRackForm((current) => ({
-          ...current,
-          warehouseId: newId,
-        }));
+        setRackForm((current) => ({ ...current, warehouseId: newId }));
+        setBinForm({ rackId: "", code: "", name: "" });
 
         setStockForm((current) => ({
           ...current,
           warehouseId: newId,
+          rackId: "",
+          binId: "",
         }));
       }
 
-      setWarehouseForm({
-        name: "",
-        code: "",
-        address: "",
-      });
+      setWarehouseForm({ name: "", code: "", address: "" });
     } catch (err) {
       setPopupError(err.message || "Unable to create warehouse.");
     } finally {
@@ -1538,9 +1402,7 @@ export default function SalesPage() {
     try {
       const response = await fetch("/api/warehouse-locations", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           warehouseId: String(rackForm.warehouseId),
           code: rackForm.code.trim().toUpperCase(),
@@ -1557,6 +1419,13 @@ export default function SalesPage() {
       setPopupSuccess(data.message || "Rack created successfully.");
 
       await loadRacks(rackForm.warehouseId, "popup");
+
+      if (
+        String(stockForm.warehouseId) === String(rackForm.warehouseId)
+      ) {
+        await loadRacks(stockForm.warehouseId, "stock");
+      }
+
       await loadData();
 
       if (data.rack?.id) {
@@ -1566,11 +1435,7 @@ export default function SalesPage() {
         }));
       }
 
-      setRackForm((current) => ({
-        ...current,
-        code: "",
-        name: "",
-      }));
+      setRackForm((current) => ({ ...current, code: "", name: "" }));
     } catch (err) {
       setPopupError(err.message || "Unable to create rack.");
     } finally {
@@ -1607,9 +1472,7 @@ export default function SalesPage() {
     try {
       const response = await fetch("/api/warehouse-locations/bins", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           rackId: String(binForm.rackId),
           code: binForm.code.trim().toUpperCase(),
@@ -1627,11 +1490,13 @@ export default function SalesPage() {
 
       await loadRacks(rackForm.warehouseId, "popup");
 
-      setBinForm((current) => ({
-        ...current,
-        code: "",
-        name: "",
-      }));
+      if (
+        String(stockForm.warehouseId) === String(rackForm.warehouseId)
+      ) {
+        await loadRacks(stockForm.warehouseId, "stock");
+      }
+
+      setBinForm((current) => ({ ...current, code: "", name: "" }));
     } catch (err) {
       setPopupError(err.message || "Unable to create bin.");
     } finally {
@@ -1643,48 +1508,15 @@ export default function SalesPage() {
      STOCK RECEIVING
   ======================================================= */
 
-  const stockSelectedRack = stockRacks.find((rack) =>
-    getArray(rack.bins).some(
-      (bin) => String(bin.id) === String(stockForm.binId)
-    )
-  );
-
-  const stockBinOptions = useMemo(() => {
-    const result = [];
-
-    for (const rack of stockRacks) {
-      for (const bin of getArray(rack.bins)) {
-        if (
-          bin.is_active === false ||
-          Number(bin.is_active) === 0
-        ) {
-          continue;
-        }
-
-        result.push({
-          value: String(bin.id),
-          label: `${rack.name || rack.code} / ${
-            bin.name || bin.code
-          } (${bin.code})`,
-          searchText: `${rack.name} ${rack.code} ${bin.name} ${bin.code}`,
-        });
-      }
-    }
-
-    return result;
-  }, [stockRacks]);
-
   async function handleReceiveStock(event) {
     event.preventDefault();
 
     if (!canReceiveStock) {
-      setPopupError(
-        "You do not have Inventory create permission."
-      );
+      setPopupError("You do not have Inventory create permission.");
       return;
     }
 
-    if (!stockForm.productId) {
+    if (!selectedProductId) {
       setPopupError("Select a product.");
       return;
     }
@@ -1694,7 +1526,7 @@ export default function SalesPage() {
       return;
     }
 
-    if (!stockForm.binId) {
+    if (!stockForm.rackId || !stockForm.binId) {
       setPopupError("Select a rack and bin.");
       return;
     }
@@ -1716,14 +1548,15 @@ export default function SalesPage() {
     setPopupSuccess("");
 
     try {
+      const receivedProductId = String(selectedProductId);
+      const receivedWarehouseId = String(stockForm.warehouseId);
+
       const response = await fetch("/api/inventory/receive", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          productId: String(stockForm.productId),
-          warehouseId: String(stockForm.warehouseId),
+          productId: receivedProductId,
+          warehouseId: receivedWarehouseId,
           binId: String(stockForm.binId),
           quantity: String(stockForm.quantity),
           requestKey: makeRequestKey(),
@@ -1738,22 +1571,7 @@ export default function SalesPage() {
         throw new Error(data.message || "Unable to receive stock.");
       }
 
-      setPopupSuccess(
-        data.message || "Stock received successfully."
-      );
-
-      const receivedProductId = String(stockForm.productId);
-      const receivedWarehouseId = String(stockForm.warehouseId);
-
-      await loadData();
-
-      setSelectedWarehouseId(receivedWarehouseId);
-
-      if (String(selectedProductId) === receivedProductId) {
-        await loadSalesData(receivedProductId);
-      } else {
-        setSelectedProductId(receivedProductId);
-      }
+      setPopupSuccess(data.message || "Stock received successfully.");
 
       setStockForm((current) => ({
         ...current,
@@ -1761,6 +1579,12 @@ export default function SalesPage() {
         reference: "",
         notes: "",
       }));
+
+      await loadData();
+
+      setSelectedWarehouseId(receivedWarehouseId);
+
+      await loadSalesData(receivedProductId);
     } catch (err) {
       setPopupError(err.message || "Unable to receive stock.");
     } finally {
@@ -1781,22 +1605,6 @@ export default function SalesPage() {
         : Promise.resolve(),
     ]);
   }
-
-  /* =======================================================
-     CLEAN UP CAMERA
-  ======================================================= */
-
-  useEffect(() => {
-    return () => {
-      if (scanTimerRef.current) {
-        clearInterval(scanTimerRef.current);
-      }
-
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-      }
-    };
-  }, []);
 
   /* =======================================================
      LOADING / ERROR / ACCESS
@@ -1861,9 +1669,6 @@ export default function SalesPage() {
   return (
     <main className="min-h-screen bg-slate-50 p-3 sm:p-5 lg:p-6">
       <div className="mx-auto max-w-7xl space-y-5">
-
-        {/* PAGE HEADER */}
-
         <div>
           <Link href="/dashboard" className={secondaryButtonClass}>
             Back to Dashboard
@@ -1871,7 +1676,130 @@ export default function SalesPage() {
         </div>
 
         {/* =================================================
-            CREATE SALE - FIRST SECTION
+            PRODUCT STOCK
+        ================================================= */}
+
+        <section className={`${sectionClass} p-5 sm:p-6`}>
+          <SectionHeader
+            title="Product Stock"
+            description="Choose a product to see its available stock in every warehouse."
+            right={
+              selectedProduct && (
+                <div className="flex flex-wrap gap-2">
+                  {canReceiveStock && (
+                    <a href="#receive-stock" className={buttonClass}>
+                      Receive Stock
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      loadSalesData(selectedProductId, { keepPrice: true })
+                    }
+                    disabled={stockLoading}
+                    className={secondaryButtonClass}
+                  >
+                    {stockLoading ? "Refreshing..." : "Refresh Stock"}
+                  </button>
+                </div>
+              )
+            }
+          />
+
+          <SearchableDropdown
+            label="Product"
+            placeholder="Search by product name, SKU or barcode"
+            options={productOptions}
+            value={selectedProductId}
+            onChange={handleProductChange}
+            disabled={saving || popupSaving}
+            emptyMessage="No matching products found."
+          />
+
+          {selectedProduct && (
+            <div className="mt-5">
+              <dl className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+                {[
+                  ["Product", selectedProduct.name],
+                  ["SKU", selectedProduct.sku],
+                  ["Barcode", selectedProduct.barcode],
+                  [
+                    "Regular Price",
+                    formatMoney(
+                      selectedProduct.regular_price,
+                      selectedProduct.currency
+                    ),
+                  ],
+                ].map(([term, detail]) => (
+                  <div key={term} className="min-w-0">
+                    <dt className="text-xs text-slate-500">{term}</dt>
+                    <dd className="mt-1 break-words text-sm font-semibold text-slate-900">
+                      {detail || "—"}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+
+              <div aria-live="polite">
+                {stockLoading ? (
+                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+                    Loading warehouse stock...
+                  </p>
+                ) : stockError ? (
+                  <Message>{stockError}</Message>
+                ) : warehouseStock.length === 0 ? (
+                  <Message type="warning">No stock available</Message>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-sm">
+                      <thead className="bg-slate-50 text-slate-600">
+                        <tr>
+                          <th className="px-4 py-3 text-left font-semibold">
+                            Warehouse
+                          </th>
+                          <th className="px-4 py-3 text-right font-semibold">
+                            Available Stock
+                          </th>
+                        </tr>
+                      </thead>
+
+                      <tbody className="divide-y divide-slate-200">
+                        {warehouseStock.map((row) => (
+                          <tr key={row.id}>
+                            <td className="px-4 py-3 text-slate-800">
+                              {row.name}
+                              <span className="ml-2 text-xs text-slate-500">
+                                {row.code}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right text-base font-semibold tabular-nums text-slate-900">
+                              {formatQuantity(row.quantity)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+
+                      <tfoot className="border-t-2 border-slate-300 bg-slate-50">
+                        <tr>
+                          <th className="px-4 py-3 text-left font-bold text-slate-900">
+                            Total Stock
+                          </th>
+                          <td className="px-4 py-3 text-right text-lg font-bold tabular-nums text-slate-900">
+                            {formatQuantity(totalStock)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* =================================================
+            CREATE SALE
         ================================================= */}
 
         <section className={`${sectionClass} overflow-visible`}>
@@ -1881,9 +1809,7 @@ export default function SalesPage() {
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
-              Complete all sale information below. Your selected warehouse,
-              product, customer, stock location, payment account, and total
-              remain together in one form.
+              Sell the product selected above.
             </p>
           </div>
 
@@ -1894,133 +1820,6 @@ export default function SalesPage() {
               </Message>
             ) : (
               <form onSubmit={handleSubmitSale} className="space-y-6">
-
-                {/* PRODUCT AND WAREHOUSE */}
-
-                <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
-                  <h3 className="mb-4 font-bold text-slate-900">
-                    Sale Product and Warehouse
-                  </h3>
-
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <SearchableDropdown
-                      label="Warehouse *"
-                      placeholder="Select warehouse"
-                      options={warehouseOptions}
-                      value={selectedWarehouseId}
-                      onChange={handleWarehouseChange}
-                    />
-
-                    <SearchableDropdown
-                      label="Product *"
-                      placeholder={
-                        selectedWarehouseId
-                          ? "Search product by name or SKU"
-                          : "Select warehouse first"
-                      }
-                      options={productOptions}
-                      value={selectedProductId}
-                      onChange={setSelectedProductId}
-                      disabled={!selectedWarehouseId}
-                    />
-                  </div>
-
-                  {/* ALIGNED SKU / BARCODE SEARCH */}
-
-                  <div className="mt-4 grid grid-cols-1 gap-3">
-  <Field
-    label="SKU / Barcode Search"
-    hint="Enter a SKU or barcode and press Enter, or use the button below."
-  >
-    <input
-      value={skuInput}
-      onChange={(event) => {
-        setSkuInput(event.target.value);
-        setSalesError("");
-      }}
-      onKeyDown={handleSkuKeyDown}
-      placeholder="Enter product SKU or barcode"
-      className={inputClass}
-    />
-  </Field>
-
-  <button
-    type="button"
-    onClick={() => findProductBySku(skuInput)}
-    className={`${buttonClass} h-[46px] w-full`}
-  >
-    Find Product
-  </button>
-</div>
-
-                  {scannerOpen && (
-                    <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                      <div className="mb-3 flex items-center justify-between gap-3">
-                        <div>
-                          <h4 className="font-semibold text-slate-900">
-                            Barcode Scanner
-                          </h4>
-
-                          <p className="mt-1 text-xs text-slate-500">
-                            Point the camera at the product barcode.
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={stopScanner}
-                          className={secondaryButtonClass}
-                        >
-                          Stop Scanner
-                        </button>
-                      </div>
-
-                      <video
-                        ref={videoRef}
-                        muted
-                        playsInline
-                        className="max-h-64 w-full rounded-xl bg-black object-contain"
-                      />
-
-                      {scannerError && (
-                        <div className="mt-3">
-                          <Message>{scannerError}</Message>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {selectedProduct && (
-                    <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-4 sm:grid-cols-3">
-                      <div>
-                        <p className="text-xs text-slate-500">Product</p>
-                        <p className="mt-1 font-semibold text-slate-900">
-                          {selectedProduct.name}
-                        </p>
-                      </div>
-
-                      <div>
-                        <p className="text-xs text-slate-500">SKU</p>
-                        <p className="mt-1 font-semibold text-slate-900">
-                          {selectedProduct.sku || "—"}
-                        </p>
-                      </div>
-
-                      <div>
-                        <p className="text-xs text-slate-500">
-                          Regular Price
-                        </p>
-                        <p className="mt-1 font-semibold text-slate-900">
-                          {formatMoney(
-                            selectedProduct.regular_price,
-                            selectedProduct.currency
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
                 {/* CUSTOMER */}
 
                 <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
@@ -2074,7 +1873,7 @@ export default function SalesPage() {
                       />
 
                       <div className="rounded-xl bg-slate-50 p-4">
-                        <p className="text-xs font-semibold uppercase text-slate-500">
+                        <p className="text-xs font-semibold text-slate-500">
                           Customer Details
                         </p>
 
@@ -2083,7 +1882,6 @@ export default function SalesPage() {
                             <p className="font-semibold text-slate-900">
                               {selectedCustomer.name || "—"}
                             </p>
-
                             <p>{selectedCustomer.phone || "No phone"}</p>
                             <p>{selectedCustomer.email || "No email"}</p>
                           </div>
@@ -2142,15 +1940,7 @@ export default function SalesPage() {
                         </Field>
                       </div>
 
-                      {customerError && (
-                        <Message>{customerError}</Message>
-                      )}
-
-                      {customerSuccess && (
-                        <Message type="success">
-                          {customerSuccess}
-                        </Message>
-                      )}
+                      {customerError && <Message>{customerError}</Message>}
 
                       <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
                         <p className="text-xs text-slate-500">
@@ -2181,59 +1971,56 @@ export default function SalesPage() {
                       </div>
                     </div>
                   )}
+
+                  {customerSuccess && (
+                    <div className="mt-4">
+                      <Message type="success">{customerSuccess}</Message>
+                    </div>
+                  )}
                 </div>
 
-                {/* STOCK LOCATION */}
+                {/* SALE STOCK LOCATION */}
 
                 <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
                   <h3 className="mb-4 font-bold text-slate-900">
-                    Stock Location
+                    Sell From
                   </h3>
 
-                  {!selectedWarehouseId ? (
-                    <Message type="warning">
-                      Select a warehouse first.
-                    </Message>
-                  ) : !selectedProduct ? (
-                    <Message type="warning">
-                      Select a product to load its available stock.
-                    </Message>
-                  ) : salesLoading ? (
-                    <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
-                      Loading available stock...
-                    </p>
-                  ) : binOptions.length === 0 ? (
-                    <Message type="warning">
-                      No stocked bins found for this product in the selected warehouse.
-                      Use the Receive Stock section below to add stock to a rack and bin.
-                    </Message>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <SearchableDropdown
-                        label="Rack / Bin *"
-                        placeholder="Select stock bin"
-                        options={binOptions}
-                        value={selectedBinId}
-                        onChange={setSelectedBinId}
-                      />
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <SearchableDropdown
+                      label="Warehouse *"
+                      placeholder="Select warehouse"
+                      options={warehouseOptions}
+                      value={selectedWarehouseId}
+                      onChange={handleWarehouseChange}
+                    />
 
-                      <div className="rounded-xl bg-slate-50 p-4">
-                        <p className="text-xs font-semibold uppercase text-slate-500">
-                          Available Quantity
-                        </p>
+                    <SearchableDropdown
+                      label="Rack / Bin *"
+                      placeholder="Select stock bin"
+                      options={binOptions}
+                      value={selectedBinId}
+                      onChange={setSelectedBinId}
+                      disabled={
+                        !selectedProduct ||
+                        !selectedWarehouseId ||
+                        stockLoading
+                      }
+                      emptyMessage="No stocked bins for this product in this warehouse."
+                    />
+                  </div>
 
-                        <p className="mt-2 text-2xl font-bold text-slate-900">
-                          {selectedBin
-                            ? availableQuantity.toLocaleString()
-                            : "—"}
-                        </p>
-
-                        <p className="mt-1 text-xs text-slate-500">
-                          Sellable quantity in the selected bin.
-                        </p>
-                      </div>
-                    </div>
-                  )}
+                  <p className="mt-3 text-sm text-slate-600">
+                    {!selectedProduct
+                      ? "Select a product above."
+                      : selectedBin
+                        ? `Available in selected bin: ${formatQuantity(
+                            availableQuantity
+                          )}`
+                        : !selectedWarehouseId
+                          ? "Select the warehouse you are selling from."
+                          : "Select a bin to see its sellable quantity."}
+                  </p>
                 </div>
 
                 {/* PAYMENT AND SALE DETAILS */}
@@ -2256,7 +2043,7 @@ export default function SalesPage() {
                     }
                   />
 
-                  <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="mb-5">
                     <SearchableDropdown
                       label="Payment Account *"
                       placeholder={
@@ -2270,24 +2057,6 @@ export default function SalesPage() {
                       disabled={chartAccountsLoading}
                       emptyMessage="No active posting accounts found."
                     />
-
-                    <div className="rounded-xl bg-slate-50 p-4">
-                      <p className="text-xs font-semibold uppercase text-slate-500">
-                        Selected Payment Account
-                      </p>
-
-                      <p className="mt-2 text-sm font-semibold text-slate-900">
-                        {paymentAccountOptions.find(
-                          (account) =>
-                            String(account.value) ===
-                            String(selectedPaymentAccountId)
-                        )?.label || "No account selected"}
-                      </p>
-
-                      <p className="mt-1 text-xs text-slate-500">
-                        Active payment accounts are loaded from Chart of Accounts.
-                      </p>
-                    </div>
                   </div>
 
                   {chartAccountsError && (
@@ -2308,9 +2077,7 @@ export default function SalesPage() {
                         max={availableQuantity || undefined}
                         required
                         value={quantity}
-                        onChange={(event) =>
-                          setQuantity(event.target.value)
-                        }
+                        onChange={(event) => setQuantity(event.target.value)}
                         className={inputClass}
                       />
                     </Field>
@@ -2322,9 +2089,7 @@ export default function SalesPage() {
                         step="1"
                         required
                         value={unitPrice}
-                        onChange={(event) =>
-                          setUnitPrice(event.target.value)
-                        }
+                        onChange={(event) => setUnitPrice(event.target.value)}
                         className={inputClass}
                       />
                     </Field>
@@ -2335,9 +2100,7 @@ export default function SalesPage() {
                         min="0"
                         step="1"
                         value={discount}
-                        onChange={(event) =>
-                          setDiscount(event.target.value)
-                        }
+                        onChange={(event) => setDiscount(event.target.value)}
                         className={inputClass}
                       />
                     </Field>
@@ -2349,9 +2112,7 @@ export default function SalesPage() {
                         rows={3}
                         maxLength={5000}
                         value={notes}
-                        onChange={(event) =>
-                          setNotes(event.target.value)
-                        }
+                        onChange={(event) => setNotes(event.target.value)}
                         placeholder="Optional sale notes..."
                         className={inputClass}
                       />
@@ -2367,70 +2128,44 @@ export default function SalesPage() {
                   </h3>
 
                   <div className="ml-auto max-w-md space-y-3">
-                    <div className="flex justify-between gap-4 text-sm text-slate-600">
-                      <span>Product</span>
-
-                      <span className="text-right font-semibold text-slate-900">
-                        {selectedProduct?.name || "Not selected"}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between gap-4 text-sm text-slate-600">
-                      <span>Quantity</span>
-
-                      <span className="font-semibold text-slate-900">
-                        {quantityNumber}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between gap-4 text-sm text-slate-600">
-                      <span>Subtotal</span>
-
-                      <span className="font-semibold text-slate-900">
-                        {formatMoney(
-                          subtotal,
-                          selectedProduct?.currency || "USD"
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between gap-4 text-sm text-slate-600">
-                      <span>Discount</span>
-
-                      <span className="font-semibold text-slate-900">
-                        {formatMoney(
-                          discountNumber,
-                          selectedProduct?.currency || "USD"
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="border-t border-slate-300 pt-4">
-                      <div className="flex items-center justify-between gap-4">
-                        <span className="text-base font-bold text-slate-900">
-                          Grand Total
-                        </span>
-
-                        <span className="text-2xl font-bold text-slate-900">
-                          {formatMoney(
-                            total,
-                            selectedProduct?.currency || "USD"
-                          )}
+                    {[
+                      ["Product", selectedProduct?.name || "Not selected"],
+                      ["Quantity", quantityNumber],
+                      [
+                        "Subtotal",
+                        formatMoney(subtotal, selectedProduct?.currency),
+                      ],
+                      [
+                        "Discount",
+                        formatMoney(discountNumber, selectedProduct?.currency),
+                      ],
+                    ].map(([term, detail]) => (
+                      <div
+                        key={term}
+                        className="flex justify-between gap-4 text-sm text-slate-600"
+                      >
+                        <span>{term}</span>
+                        <span className="text-right font-semibold text-slate-900">
+                          {detail}
                         </span>
                       </div>
+                    ))}
+
+                    <div className="flex items-center justify-between gap-4 border-t border-slate-300 pt-4">
+                      <span className="text-base font-bold text-slate-900">
+                        Grand Total
+                      </span>
+
+                      <span className="text-2xl font-bold text-slate-900">
+                        {formatMoney(total, selectedProduct?.currency)}
+                      </span>
                     </div>
                   </div>
                 </div>
 
-                {/* SALE MESSAGES */}
-
                 {salesError && <Message>{salesError}</Message>}
 
-                {success && (
-                  <Message type="success">{success}</Message>
-                )}
-
-                {/* SALE ACTIONS */}
+                {success && <Message type="success">{success}</Message>}
 
                 <div className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 pt-5 sm:flex-row">
                   <button
@@ -2451,7 +2186,7 @@ export default function SalesPage() {
                     type="submit"
                     disabled={
                       saving ||
-                      salesLoading ||
+                      stockLoading ||
                       !selectedWarehouseId ||
                       !selectedProduct ||
                       !selectedBin ||
@@ -2471,14 +2206,14 @@ export default function SalesPage() {
         </section>
 
         {/* =================================================
-            WAREHOUSE AND STOCK MANAGEMENT - SECOND SECTION
+            WAREHOUSE AND STOCK MANAGEMENT
         ================================================= */}
 
         {(canCreateWarehouse || canReceiveStock) && (
           <section className={`${sectionClass} p-5 sm:p-6`}>
             <SectionHeader
               title="Warehouse and Stock Management"
-              description="Create storage locations and receive inventory before making a sale."
+              description="Receive inventory and create storage locations."
             />
 
             {popupError && (
@@ -2493,221 +2228,133 @@ export default function SalesPage() {
               </div>
             )}
 
-            {canCreateWarehouse && (
-              <div className="space-y-5">
-                {/* CREATE WAREHOUSE */}
+            <div className="space-y-5">
+              {/* RECEIVE STOCK */}
 
-                <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
+              {canReceiveStock && (
+                <div
+                  id="receive-stock"
+                  className="scroll-mt-4 rounded-xl border border-slate-200 p-4 sm:p-5"
+                >
                   <h3 className="font-bold text-slate-900">
-                    Create Warehouse
+                    Receive Stock
                   </h3>
 
-                  <p className="mt-1 text-xs text-slate-500">
-                    Add a new warehouse to your inventory locations.
+                  <p className="mt-1 text-sm text-slate-600">
+                    {selectedProduct ? (
+                      <>
+                        Receiving:{" "}
+                        <strong>{selectedProduct.name}</strong>
+                        {selectedProduct.sku
+                          ? ` (${selectedProduct.sku})`
+                          : ""}
+                      </>
+                    ) : (
+                      "Select a product at the top of the page first."
+                    )}
                   </p>
 
                   <form
-                    onSubmit={handleCreateWarehouse}
-                    className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3"
-                  >
-                    <Field label="Warehouse Name *">
-                      <input
-                        required
-                        value={warehouseForm.name}
-                        onChange={(event) =>
-                          setWarehouseForm((current) => ({
-                            ...current,
-                            name: event.target.value,
-                          }))
-                        }
-                        placeholder="Example: Main Warehouse"
-                        className={inputClass}
-                      />
-                    </Field>
-
-                    <Field label="Warehouse Code *">
-                      <input
-                        required
-                        value={warehouseForm.code}
-                        onChange={(event) =>
-                          setWarehouseForm((current) => ({
-                            ...current,
-                            code: event.target.value.toUpperCase(),
-                          }))
-                        }
-                        placeholder="Example: MAIN"
-                        className={inputClass}
-                      />
-                    </Field>
-
-                    <Field label="Address">
-                      <input
-                        value={warehouseForm.address}
-                        onChange={(event) =>
-                          setWarehouseForm((current) => ({
-                            ...current,
-                            address: event.target.value,
-                          }))
-                        }
-                        placeholder="Warehouse address"
-                        className={inputClass}
-                      />
-                    </Field>
-
-                    <div className="md:col-span-3">
-                      <button
-                        type="submit"
-                        disabled={popupSaving}
-                        className={buttonClass}
-                      >
-                        {popupSaving
-                          ? "Creating Warehouse..."
-                          : "Create Warehouse"}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-
-                {/* CREATE RACK */}
-
-                <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
-                  <h3 className="font-bold text-slate-900">
-                    Create Rack
-                  </h3>
-
-                  <p className="mt-1 text-xs text-slate-500">
-                    Select a warehouse and add a rack inside it.
-                  </p>
-
-                  <form
-                    onSubmit={handleCreateRack}
+                    onSubmit={handleReceiveStock}
                     className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3"
                   >
                     <SearchableDropdown
-                      label="Warehouse *"
+                      label="Destination Warehouse *"
                       placeholder="Select warehouse"
                       options={warehouseOptions}
-                      value={rackForm.warehouseId}
-                      onChange={(value) => {
-                        setRackForm((current) => ({
+                      value={stockForm.warehouseId}
+                      onChange={(value) =>
+                        setStockForm((current) => ({
                           ...current,
                           warehouseId: value,
-                        }));
-
-                        setBinForm({
                           rackId: "",
-                          code: "",
-                          name: "",
-                        });
-                      }}
+                          binId: "",
+                        }))
+                      }
+                      disabled={popupSaving}
                     />
 
-                    <Field label="Rack Code *">
-                      <input
-                        required
-                        value={rackForm.code}
-                        onChange={(event) =>
-                          setRackForm((current) => ({
-                            ...current,
-                            code: event.target.value.toUpperCase(),
-                          }))
-                        }
-                        placeholder="Example: RACK-A"
-                        className={inputClass}
-                      />
-                    </Field>
-
-                    <Field label="Rack Name *">
-                      <input
-                        required
-                        value={rackForm.name}
-                        onChange={(event) =>
-                          setRackForm((current) => ({
-                            ...current,
-                            name: event.target.value,
-                          }))
-                        }
-                        placeholder="Example: Tyre Rack A"
-                        className={inputClass}
-                      />
-                    </Field>
-
-                    <div className="md:col-span-3">
-                      <button
-                        type="submit"
-                        disabled={popupSaving || !rackForm.warehouseId}
-                        className={buttonClass}
-                      >
-                        {popupSaving ? "Creating Rack..." : "Create Rack"}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-
-                {/* CREATE BIN */}
-
-                <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
-                  <h3 className="font-bold text-slate-900">
-                    Create Bin
-                  </h3>
-
-                  <p className="mt-1 text-xs text-slate-500">
-                    Add a bin inside an existing rack.
-                  </p>
-
-                  <form
-                    onSubmit={handleCreateBin}
-                    className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3"
-                  >
                     <SearchableDropdown
                       label="Rack *"
                       placeholder={
-                        rackForm.warehouseId
+                        stockForm.warehouseId
                           ? "Select rack"
                           : "Select warehouse first"
                       }
-                      options={popupRacks.map((rack) => ({
-                        value: String(rack.id),
-                        label: `${rack.name} (${rack.code})`,
-                        searchText: `${rack.name} ${rack.code}`,
-                      }))}
-                      value={binForm.rackId}
+                      options={rackOptions}
+                      value={stockForm.rackId}
                       onChange={(value) =>
-                        setBinForm((current) => ({
+                        setStockForm((current) => ({
                           ...current,
                           rackId: value,
+                          binId: "",
                         }))
                       }
-                      disabled={!rackForm.warehouseId}
+                      disabled={popupSaving || !stockForm.warehouseId}
                       emptyMessage="No racks found. Create a rack first."
                     />
 
-                    <Field label="Bin Code *">
+                    <SearchableDropdown
+                      label="Bin *"
+                      placeholder={
+                        stockForm.rackId ? "Select bin" : "Select rack first"
+                      }
+                      options={stockBinOptions}
+                      value={stockForm.binId}
+                      onChange={(value) =>
+                        setStockForm((current) => ({
+                          ...current,
+                          binId: value,
+                        }))
+                      }
+                      disabled={popupSaving || !stockForm.rackId}
+                      emptyMessage="No active bins found. Create a bin first."
+                    />
+
+                    <Field label="Quantity *">
                       <input
+                        type="number"
+                        min="1"
+                        max="99999999999"
+                        step="1"
                         required
-                        value={binForm.code}
+                        value={stockForm.quantity}
                         onChange={(event) =>
-                          setBinForm((current) => ({
+                          setStockForm((current) => ({
                             ...current,
-                            code: event.target.value.toUpperCase(),
+                            quantity: event.target.value,
                           }))
                         }
-                        placeholder="Example: BIN-001"
                         className={inputClass}
                       />
                     </Field>
 
-                    <Field label="Bin Name *">
+                    <Field label="Reference">
                       <input
-                        required
-                        value={binForm.name}
+                        value={stockForm.reference}
                         onChange={(event) =>
-                          setBinForm((current) => ({
+                          setStockForm((current) => ({
                             ...current,
-                            name: event.target.value,
+                            reference: event.target.value,
                           }))
                         }
-                        placeholder="Example: Front Storage"
+                        maxLength={150}
+                        placeholder="Purchase order or receipt reference"
+                        className={inputClass}
+                      />
+                    </Field>
+
+                    <Field label="Notes">
+                      <input
+                        value={stockForm.notes}
+                        onChange={(event) =>
+                          setStockForm((current) => ({
+                            ...current,
+                            notes: event.target.value,
+                          }))
+                        }
+                        maxLength={5000}
+                        placeholder="Optional receiving notes"
                         className={inputClass}
                       />
                     </Field>
@@ -2715,149 +2362,247 @@ export default function SalesPage() {
                     <div className="md:col-span-3">
                       <button
                         type="submit"
-                        disabled={popupSaving || !binForm.rackId}
+                        disabled={popupSaving || !selectedProduct}
                         className={buttonClass}
                       >
-                        {popupSaving ? "Creating Bin..." : "Create Bin"}
+                        {popupSaving
+                          ? "Receiving Stock..."
+                          : "Receive Stock"}
                       </button>
                     </div>
                   </form>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* RECEIVE STOCK */}
+              {canCreateWarehouse && (
+                <>
+                  {/* CREATE WAREHOUSE */}
 
-            {canReceiveStock && (
-              <div className="mt-5 rounded-xl border border-slate-200 p-4 sm:p-5">
-                <h3 className="font-bold text-slate-900">
-                  Receive Stock
-                </h3>
+                  <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
+                    <h3 className="font-bold text-slate-900">
+                      Create Warehouse
+                    </h3>
 
-                <p className="mt-1 text-xs text-slate-500">
-                  Add inventory to a product and its selected warehouse, rack, and bin.
-                  Stock receipts are recorded in inventory movements.
-                </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Add a new warehouse to your inventory locations.
+                    </p>
 
-                <form
-                  onSubmit={handleReceiveStock}
-                  className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
-                >
-                  <SearchableDropdown
-                    label="Product *"
-                    placeholder="Search product by name or SKU"
-                    options={productOptions}
-                    value={stockForm.productId}
-                    onChange={(value) =>
-                      setStockForm((current) => ({
-                        ...current,
-                        productId: value,
-                      }))
-                    }
-                  />
-
-                  <SearchableDropdown
-                    label="Warehouse *"
-                    placeholder="Select warehouse"
-                    options={warehouseOptions}
-                    value={stockForm.warehouseId}
-                    onChange={(value) =>
-                      setStockForm((current) => ({
-                        ...current,
-                        warehouseId: value,
-                        binId: "",
-                      }))
-                    }
-                  />
-
-                  <SearchableDropdown
-                    label="Rack / Bin *"
-                    placeholder={
-                      stockForm.warehouseId
-                        ? "Select rack and bin"
-                        : "Select warehouse first"
-                    }
-                    options={stockBinOptions}
-                    value={stockForm.binId}
-                    onChange={(value) =>
-                      setStockForm((current) => ({
-                        ...current,
-                        binId: value,
-                      }))
-                    }
-                    disabled={!stockForm.warehouseId}
-                    emptyMessage="No active bins found. Create a rack and bin first."
-                  />
-
-                  <Field label="Quantity *">
-                    <input
-                      type="number"
-                      min="1"
-                      max="99999999999"
-                      step="1"
-                      required
-                      value={stockForm.quantity}
-                      onChange={(event) =>
-                        setStockForm((current) => ({
-                          ...current,
-                          quantity: event.target.value,
-                        }))
-                      }
-                      className={inputClass}
-                    />
-                  </Field>
-
-                  <Field label="Reference">
-                    <input
-                      value={stockForm.reference}
-                      onChange={(event) =>
-                        setStockForm((current) => ({
-                          ...current,
-                          reference: event.target.value,
-                        }))
-                      }
-                      maxLength={150}
-                      placeholder="Purchase order or receipt reference"
-                      className={inputClass}
-                    />
-                  </Field>
-
-                  <Field label="Notes">
-                    <input
-                      value={stockForm.notes}
-                      onChange={(event) =>
-                        setStockForm((current) => ({
-                          ...current,
-                          notes: event.target.value,
-                        }))
-                      }
-                      maxLength={5000}
-                      placeholder="Optional receiving notes"
-                      className={inputClass}
-                    />
-                  </Field>
-
-                  {stockSelectedRack && (
-                    <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600 md:col-span-2 lg:col-span-3">
-                      Selected rack:{" "}
-                      <strong>{stockSelectedRack.name}</strong>
-                    </div>
-                  )}
-
-                  <div className="md:col-span-2 lg:col-span-3">
-                    <button
-                      type="submit"
-                      disabled={popupSaving}
-                      className={buttonClass}
+                    <form
+                      onSubmit={handleCreateWarehouse}
+                      className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3"
                     >
-                      {popupSaving
-                        ? "Receiving Stock..."
-                        : "Receive Stock"}
-                    </button>
+                      <Field label="Warehouse Name *">
+                        <input
+                          required
+                          value={warehouseForm.name}
+                          onChange={(event) =>
+                            setWarehouseForm((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          placeholder="Example: Main Warehouse"
+                          className={inputClass}
+                        />
+                      </Field>
+
+                      <Field label="Warehouse Code *">
+                        <input
+                          required
+                          value={warehouseForm.code}
+                          onChange={(event) =>
+                            setWarehouseForm((current) => ({
+                              ...current,
+                              code: event.target.value.toUpperCase(),
+                            }))
+                          }
+                          placeholder="Example: MAIN"
+                          className={inputClass}
+                        />
+                      </Field>
+
+                      <Field label="Address">
+                        <input
+                          value={warehouseForm.address}
+                          onChange={(event) =>
+                            setWarehouseForm((current) => ({
+                              ...current,
+                              address: event.target.value,
+                            }))
+                          }
+                          placeholder="Warehouse address"
+                          className={inputClass}
+                        />
+                      </Field>
+
+                      <div className="md:col-span-3">
+                        <button
+                          type="submit"
+                          disabled={popupSaving}
+                          className={buttonClass}
+                        >
+                          {popupSaving
+                            ? "Creating Warehouse..."
+                            : "Create Warehouse"}
+                        </button>
+                      </div>
+                    </form>
                   </div>
-                </form>
-              </div>
-            )}
+
+                  {/* CREATE RACK */}
+
+                  <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
+                    <h3 className="font-bold text-slate-900">
+                      Create Rack
+                    </h3>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                      Select a warehouse and add a rack inside it.
+                    </p>
+
+                    <form
+                      onSubmit={handleCreateRack}
+                      className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3"
+                    >
+                      <SearchableDropdown
+                        label="Warehouse *"
+                        placeholder="Select warehouse"
+                        options={warehouseOptions}
+                        value={rackForm.warehouseId}
+                        onChange={(value) => {
+                          setRackForm((current) => ({
+                            ...current,
+                            warehouseId: value,
+                          }));
+
+                          setBinForm({ rackId: "", code: "", name: "" });
+                        }}
+                      />
+
+                      <Field label="Rack Code *">
+                        <input
+                          required
+                          value={rackForm.code}
+                          onChange={(event) =>
+                            setRackForm((current) => ({
+                              ...current,
+                              code: event.target.value.toUpperCase(),
+                            }))
+                          }
+                          placeholder="Example: RACK-A"
+                          className={inputClass}
+                        />
+                      </Field>
+
+                      <Field label="Rack Name *">
+                        <input
+                          required
+                          value={rackForm.name}
+                          onChange={(event) =>
+                            setRackForm((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          placeholder="Example: Tyre Rack A"
+                          className={inputClass}
+                        />
+                      </Field>
+
+                      <div className="md:col-span-3">
+                        <button
+                          type="submit"
+                          disabled={popupSaving || !rackForm.warehouseId}
+                          className={buttonClass}
+                        >
+                          {popupSaving ? "Creating Rack..." : "Create Rack"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* CREATE BIN */}
+
+                  <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
+                    <h3 className="font-bold text-slate-900">
+                      Create Bin
+                    </h3>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                      Add a bin inside a rack of the warehouse chosen in Create Rack.
+                    </p>
+
+                    <form
+                      onSubmit={handleCreateBin}
+                      className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3"
+                    >
+                      <SearchableDropdown
+                        label="Rack *"
+                        placeholder={
+                          rackForm.warehouseId
+                            ? "Select rack"
+                            : "Select warehouse first"
+                        }
+                        options={popupRacks.map((rack) => ({
+                          value: String(rack.id),
+                          label: `${rack.name} (${rack.code})`,
+                          searchText: `${rack.name} ${rack.code}`,
+                        }))}
+                        value={binForm.rackId}
+                        onChange={(value) =>
+                          setBinForm((current) => ({
+                            ...current,
+                            rackId: value,
+                          }))
+                        }
+                        disabled={!rackForm.warehouseId}
+                        emptyMessage="No racks found. Create a rack first."
+                      />
+
+                      <Field label="Bin Code *">
+                        <input
+                          required
+                          value={binForm.code}
+                          onChange={(event) =>
+                            setBinForm((current) => ({
+                              ...current,
+                              code: event.target.value.toUpperCase(),
+                            }))
+                          }
+                          placeholder="Example: BIN-001"
+                          className={inputClass}
+                        />
+                      </Field>
+
+                      <Field label="Bin Name *">
+                        <input
+                          required
+                          value={binForm.name}
+                          onChange={(event) =>
+                            setBinForm((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          placeholder="Example: Front Storage"
+                          className={inputClass}
+                        />
+                      </Field>
+
+                      <div className="md:col-span-3">
+                        <button
+                          type="submit"
+                          disabled={popupSaving || !binForm.rackId}
+                          className={buttonClass}
+                        >
+                          {popupSaving ? "Creating Bin..." : "Create Bin"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </>
+              )}
+            </div>
           </section>
         )}
       </div>

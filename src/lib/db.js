@@ -1,3 +1,4 @@
+
 import mysql from "mysql2/promise";
 
 const globalForMySQL = globalThis;
@@ -115,6 +116,9 @@ async function executeQuery(connection, sql, values = []) {
    MYSQL CONNECTION POOL
 ========================================================= */
 
+const isTiDBCloud =
+  process.env.MYSQL_HOST?.includes("tidbcloud.com");
+
 const mysqlPool =
   globalForMySQL.tyreMySQLPool ||
   mysql.createPool({
@@ -137,6 +141,14 @@ const mysqlPool =
 
     allowPublicKeyRetrieval: true,
 
+    // TiDB Cloud requires secure TLS connections.
+    ssl: isTiDBCloud
+      ? {
+          rejectUnauthorized: true,
+          minVersion: "TLSv1.2",
+        }
+      : undefined,
+
     timezone: "Z",
     dateStrings: false,
   });
@@ -150,8 +162,6 @@ if (process.env.NODE_ENV !== "production") {
 ========================================================= */
 
 const db = {
-  // Normal queries use the pool directly.
-  // No manual getConnection/release needed.
   async query(sql, values = []) {
     const converted = convertPlaceholders(sql, values);
 
@@ -167,7 +177,6 @@ const db = {
     }
   },
 
-  // Dedicated connection for transactions.
   async connect() {
     const connection = await mysqlPool.getConnection();
 
