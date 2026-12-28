@@ -1225,42 +1225,8 @@ export default function BinManagementPanel({
     <div className="space-y-6 pb-6">
       {/* PAGE HEADER */}
 
-      <section className="overflow-hidden rounded-3xl bg-slate-900 text-white shadow-sm">
-        <div className="flex flex-col gap-5 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-7">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-300">
-              Inventory locations
-            </p>
-
-            <h2 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
-              Warehouse & Bin Management
-            </h2>
-
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-              Organize your warehouses, racks, and storage bins.
-              Receive stock directly into the correct storage location.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            disabled={refreshing || !canViewWarehouse}
-            onClick={async () => {
-              clearNotices();
-
-              try {
-                await refreshAll();
-                setMessage("Warehouse information refreshed.");
-              } catch (err) {
-                setError(err.message);
-              }
-            }}
-            className="inline-flex shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
-          >
-            {refreshing ? "Refreshing..." : "Refresh Data"}
-          </button>
-        </div>
-      </section>
+      
+        
 
       {/* NOTIFICATIONS */}
 

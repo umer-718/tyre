@@ -1205,7 +1205,7 @@ export default function InventoryImportPage() {
                             <input
                               type="number"
                               min="0"
-                              step="0.01"
+                              step="1"
                               value={row.regularPrice}
                               onChange={(event) =>
                                 updatePrice(index, event.target.value)
@@ -1216,7 +1216,7 @@ export default function InventoryImportPage() {
                                   ? "border-amber-400 bg-amber-50 focus:border-amber-500 focus:ring-amber-100"
                                   : ""
                               }`}
-                              placeholder="0.00"
+                              placeholder="0"
                               aria-label={`Price for ${row.name || row.sku}`}
                             />
                           </div>

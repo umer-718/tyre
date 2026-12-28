@@ -20,7 +20,7 @@ const validQuantity = (value) => {
   return (
     Number.isFinite(n) &&
     n > 0 &&
-    Math.abs(n * 1000 - Math.round(n * 1000)) < 0.000001
+    Math.abs(n * 1000 - Math.round(n * 1000)) < 1
   );
 };
 

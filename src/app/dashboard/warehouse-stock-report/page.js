@@ -9,7 +9,7 @@ const inputClass =
 
 function formatQuantity(value) {
   const number = Number(value ?? 0);
-  return Number.isFinite(number) ? number.toFixed(3) : "0.000";
+  return Number.isFinite(number) ? number.toFixed(3) : "0";
 }
 
 function formatPrice(value, currency = "USD") {

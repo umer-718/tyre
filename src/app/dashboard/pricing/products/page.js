@@ -1247,7 +1247,7 @@ export default function ProductPricingPage() {
                     id="cost-price"
                     type="number"
                     min="0"
-                    step="0.01"
+                    step="1"
                     value={form.costPrice}
                     onChange={(event) =>
                       updateField("costPrice", event.target.value)
@@ -1273,7 +1273,7 @@ export default function ProductPricingPage() {
                     id="retail-price"
                     type="number"
                     min="0"
-                    step="0.01"
+                    step="1"
                     required
                     value={form.retailPrice}
                     onChange={(event) =>
@@ -1296,7 +1296,7 @@ export default function ProductPricingPage() {
                     id="sale-price"
                     type="number"
                     min="0"
-                    step="0.01"
+                    step="1"
                     value={form.salePrice}
                     onChange={(event) =>
                       updateField("salePrice", event.target.value)

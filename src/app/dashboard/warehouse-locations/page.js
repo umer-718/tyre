@@ -1910,9 +1910,9 @@ export default function WarehouseLocationsPage() {
                   >
                     <input
                       type="number"
-                      min="0.001"
+                      min="1"
                       max="99999999999"
-                      step="0.001"
+                      step="1"
                       className={inputClass}
                       placeholder="Enter quantity"
                       value={stockForm.quantity}

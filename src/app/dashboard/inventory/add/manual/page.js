@@ -1738,13 +1738,13 @@ export default function ManualProductPage() {
                       className={`${inputClass} pl-7`}
                       type="number"
                       min="0"
-                      step="0.01"
+                      step="1"
                       value={form.regularPrice}
                       onChange={(e) =>
                         updateField("regularPrice", e.target.value)
                       }
                       required
-                      placeholder="0.00"
+                      placeholder="0"
                     />
                   </div>
                 </Field>
