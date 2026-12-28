@@ -114,8 +114,8 @@ function getErrorMessage(data, fallback) {
   return data?.message || data?.error || fallback;
 }
 
-function getPermissionKey(module, action) {
-  return `${String(module).toLowerCase()}.${String(action).toLowerCase()}`;
+function getPermissionKey(moduleKey, action) {
+  return `${String(moduleKey).toLowerCase()}.${String(action).toLowerCase()}`;
 }
 
 export default function ChartOfAccountsPage() {
@@ -151,16 +151,16 @@ export default function ChartOfAccountsPage() {
     permissions.forEach((permission) => {
       if (!permission) return;
 
-      const module =
-        permission.module ??
-        permission.module_key ??
-        permission.moduleKey;
+      const moduleKey =
+  permission.module ??
+  permission.module_key ??
+  permission.moduleKey;
 
-      const action = permission.action;
+const action = permission.action;
 
-      if (module && action) {
-        result.add(getPermissionKey(module, action));
-      }
+if (moduleKey && action) {
+  result.add(getPermissionKey(moduleKey, action));
+}
     });
 
     return result;
@@ -285,10 +285,23 @@ export default function ChartOfAccountsPage() {
   }, []);
 
   useEffect(() => {
-    if (!permissionLoading && canView && !permissionError) {
-      fetchAccounts();
-    }
-  }, [permissionLoading, canView, permissionError, fetchAccounts]);
+  if (permissionLoading || !canView || permissionError) {
+    return;
+  }
+
+  let cancelled = false;
+
+  async function loadAccounts() {
+    if (cancelled) return;
+    await fetchAccounts();
+  }
+
+  loadAccounts();
+
+  return () => {
+    cancelled = true;
+  };
+}, [permissionLoading, canView, permissionError, fetchAccounts]);
 
   const filteredAccounts = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();

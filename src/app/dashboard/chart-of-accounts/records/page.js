@@ -241,7 +241,12 @@ export default function AccountingRecordsPage() {
 
   const [selectedAccount, setSelectedAccount] = useState(null);
 
-  const loadRecords = useCallback(async () => {
+  useEffect(() => {
+  let cancelled = false;
+
+  const controller = new AbortController();
+
+  async function fetchRecords() {
     try {
       setLoading(true);
       setError("");
@@ -256,6 +261,7 @@ export default function AccountingRecordsPage() {
         {
           method: "GET",
           cache: "no-store",
+          signal: controller.signal,
         }
       );
 
@@ -267,19 +273,29 @@ export default function AccountingRecordsPage() {
         );
       }
 
-      setData(result);
+      if (!cancelled) {
+        setData(result);
+      }
     } catch (err) {
-      setError(
-        err.message || "Unable to load accounting records."
-      );
+      if (!cancelled && err.name !== "AbortError") {
+        setError(
+          err.message || "Unable to load accounting records."
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!cancelled) {
+        setLoading(false);
+      }
     }
-  }, [from, to]);
+  }
 
-  useEffect(() => {
-    loadRecords();
-  }, [loadRecords]);
+  fetchRecords();
+
+  return () => {
+    cancelled = true;
+    controller.abort();
+  };
+}, [from, to]);
 
   useEffect(() => {
     if (!selectedAccount) return;

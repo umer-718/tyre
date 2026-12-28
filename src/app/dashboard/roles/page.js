@@ -12,7 +12,6 @@ const VISIBLE_MODULES = [
   "inventory",
   "product_pricing",
   "warehouses",
-  "fitment",
   "chart_of_accounts",
   "sales",
   "purchases",
@@ -122,6 +121,9 @@ export default function RolesPage() {
   const [modules, setModules] = useState([]);
   const [permissions, setPermissions] = useState([]);
 
+  // Actual role of the logged-in user, returned by /api/roles.
+  const [currentUserRole, setCurrentUserRole] = useState("");
+
   const [selectedRoleId, setSelectedRoleId] = useState("");
   const [selectedPermissions, setSelectedPermissions] = useState([]);
 
@@ -139,6 +141,15 @@ export default function RolesPage() {
 
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+
+  /* =========================================================
+     CURRENT USER ACCESS
+  ========================================================= */
+
+  const isAdmin = currentUserRole === "ADMIN";
+  const isManager = currentUserRole === "MANAGER";
+
+  const canManageRoles = isAdmin || isManager;
 
   /* =========================================================
      SELECTED ROLE
@@ -209,29 +220,52 @@ export default function RolesPage() {
   );
 
   /* =========================================================
-     FILTER ROLES
+     ROLE VISIBILITY
+  ========================================================= */
+
+  const accessibleRoles = useMemo(() => {
+    // ADMIN can see every role.
+    if (currentUserRole === "ADMIN") {
+      return roles;
+    }
+
+    // MANAGER can see all roles except ADMIN.
+    if (currentUserRole === "MANAGER") {
+      return roles.filter(
+        (role) => normalizeRole(role.name) !== "ADMIN"
+      );
+    }
+
+    // Other roles cannot access role management.
+    return [];
+  }, [roles, currentUserRole]);
+
+  /* =========================================================
+     FILTER ROLES BY SEARCH
   ========================================================= */
 
   const filteredRoles = useMemo(() => {
     const search = roleSearch.trim().toLowerCase();
 
-    if (!search) return roles;
+    if (!search) {
+      return accessibleRoles;
+    }
 
-    return roles.filter((role) =>
+    return accessibleRoles.filter((role) =>
       String(role.name || "")
         .toLowerCase()
         .includes(search)
     );
-  }, [roles, roleSearch]);
+  }, [accessibleRoles, roleSearch]);
 
   const matchingRoleExists = useMemo(
     () =>
-      roles.some(
+      accessibleRoles.some(
         (role) =>
           normalizeRole(role.name) ===
           normalizeRole(roleSearch)
       ),
-    [roles, roleSearch]
+    [accessibleRoles, roleSearch]
   );
 
   /* =========================================================
@@ -284,6 +318,10 @@ export default function RolesPage() {
         const nextRoles = data.roles || [];
         const nextModules = data.modules || [];
         const nextPermissions = data.permissions || [];
+
+        setCurrentUserRole(
+          normalizeRole(data.currentUserRole)
+        );
 
         setRoles(nextRoles);
         setModules(nextModules);
@@ -341,18 +379,30 @@ export default function RolesPage() {
         const nextRoles = data.roles || [];
         const nextPermissions = data.permissions || [];
 
+        setCurrentUserRole(
+          normalizeRole(data.currentUserRole)
+        );
+
         setRoles(nextRoles);
         setModules(data.modules || []);
         setPermissions(nextPermissions);
 
         if (nextRoles.length) {
-          const adminRole =
+          // The API already filters roles for the current user.
+          // ADMIN gets ADMIN first; MANAGER gets MANAGER first.
+          const defaultRole =
             nextRoles.find(
               (role) =>
-                normalizeRole(role.name) === "ADMIN"
+                normalizeRole(role.name) ===
+                normalizeRole(data.currentUserRole)
             ) || nextRoles[0];
 
-          selectRole(adminRole, nextPermissions);
+          selectRole(defaultRole, nextPermissions);
+        } else {
+          setSelectedRoleId("");
+          setSelectedPermissions([]);
+          setRoleName("");
+          setDescription("");
         }
       } catch (err) {
         if (!cancelled) {
@@ -551,7 +601,7 @@ export default function RolesPage() {
   async function createRole(event) {
     event.preventDefault();
 
-    if (saving) return;
+    if (saving || !canManageRoles) return;
 
     setSaving(true);
     setError("");
@@ -572,7 +622,14 @@ export default function RolesPage() {
   }
 
   async function createRoleFromDropdown() {
-    if (saving || !roleSearch.trim()) return;
+    if (
+      saving ||
+      !canManageRoles ||
+      !roleSearch.trim() ||
+      isProtectedRoleName(roleSearch)
+    ) {
+      return;
+    }
 
     setSaving(true);
     setError("");
@@ -594,7 +651,9 @@ export default function RolesPage() {
   ========================================================= */
 
   async function saveRole() {
-    if (!selectedRole || saving) return;
+    if (!selectedRole || saving || !canManageRoles) {
+      return;
+    }
 
     if (isProtectedRole) {
       setError(
@@ -671,7 +730,12 @@ export default function RolesPage() {
   ========================================================= */
 
   async function deleteRole() {
-    if (!selectedRole || isProtectedRole || saving) {
+    if (
+      !selectedRole ||
+      isProtectedRole ||
+      saving ||
+      !canManageRoles
+    ) {
       return;
     }
 
@@ -785,86 +849,100 @@ export default function RolesPage() {
           </Alert>
         )}
 
+        {/* ACCESS DENIED */}
+
+        {!loading && !canManageRoles && (
+          <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
+            <h2 className="text-lg font-bold text-slate-900">
+              Access Restricted
+            </h2>
+
+            <p className="mt-2 text-sm text-slate-500">
+              Only ADMIN and MANAGER accounts can access role management.
+            </p>
+          </div>
+        )}
+
         {/* CREATE ROLE */}
 
-        <section className="mb-7 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-5 sm:px-7">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
-                  New configuration
-                </p>
+        {canManageRoles && (
+          <section className="mb-7 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-5 sm:px-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                    New configuration
+                  </p>
 
-                <h2 className="mt-1 text-lg font-bold text-slate-900">
-                  Create Custom Role
-                </h2>
+                  <h2 className="mt-1 text-lg font-bold text-slate-900">
+                    Create Custom Role
+                  </h2>
 
-                <p className="mt-1 text-sm text-slate-500">
-                  Add a role for a specific employee
-                  responsibility.
-                </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Add a role for a specific employee responsibility.
+                  </p>
+                </div>
+
+                <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
+                  Custom role
+                </span>
+              </div>
+            </div>
+
+            <form
+              onSubmit={createRole}
+              className="grid min-w-0 gap-4 p-5 sm:p-7 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] md:items-end"
+            >
+              <div className="min-w-0">
+                <label className="mb-2 block text-sm font-semibold text-slate-700">
+                  Role Name
+                </label>
+
+                <input
+                  value={newRoleName}
+                  onChange={(event) =>
+                    setNewRoleName(
+                      event.target.value.toUpperCase()
+                    )
+                  }
+                  placeholder="e.g. ACCOUNTANT"
+                  required
+                  maxLength={50}
+                  className={inputClass}
+                />
               </div>
 
-              <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
-                Custom role
-              </span>
-            </div>
-          </div>
+              <div className="min-w-0">
+                <label className="mb-2 block text-sm font-semibold text-slate-700">
+                  Description
+                </label>
 
-          <form
-            onSubmit={createRole}
-            className="grid min-w-0 gap-4 p-5 sm:p-7 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] md:items-end"
-          >
-            <div className="min-w-0">
-              <label className="mb-2 block text-sm font-semibold text-slate-700">
-                Role Name
-              </label>
+                <input
+                  value={newRoleDescription}
+                  onChange={(event) =>
+                    setNewRoleDescription(event.target.value)
+                  }
+                  placeholder="Describe this role's responsibilities"
+                  className={inputClass}
+                />
+              </div>
 
-              <input
-                value={newRoleName}
-                onChange={(event) =>
-                  setNewRoleName(
-                    event.target.value.toUpperCase()
-                  )
-                }
-                placeholder="e.g. ACCOUNTANT"
-                required
-                maxLength={50}
-                className={inputClass}
-              />
-            </div>
+              <button
+                type="submit"
+                disabled={saving || loading}
+                className={primaryButton}
+              >
+                {saving ? "Please wait..." : "Create Role"}
+              </button>
 
-            <div className="min-w-0">
-              <label className="mb-2 block text-sm font-semibold text-slate-700">
-                Description
-              </label>
-
-              <input
-                value={newRoleDescription}
-                onChange={(event) =>
-                  setNewRoleDescription(event.target.value)
-                }
-                placeholder="Describe this role's responsibilities"
-                className={inputClass}
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving || loading}
-              className={primaryButton}
-            >
-              {saving ? "Please wait..." : "Create Role"}
-            </button>
-
-            <p className="text-xs leading-5 text-slate-400 md:col-span-3">
-              Use uppercase letters, numbers, and
-              underscores. New roles start with no
-              permissions. You can assign permissions
-              after creating the role.
-            </p>
-          </form>
-        </section>
+              <p className="text-xs leading-5 text-slate-400 md:col-span-3">
+                Use uppercase letters, numbers, and underscores.
+                New roles start with no permissions. You can assign
+                permissions after creating the role.
+              </p>
+            </form>
+          </section>
+        )}
 
         {/* ROLE CONFIGURATION */}
 
@@ -877,19 +955,17 @@ export default function RolesPage() {
             </p>
 
             <p className="mt-1 text-xs text-slate-400">
-              Please wait while your roles and permissions
-              are retrieved.
+              Please wait while your roles and permissions are retrieved.
             </p>
           </div>
-        ) : roles.length === 0 ? (
+        ) : !canManageRoles ? null : roles.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
             <h2 className="text-lg font-bold text-slate-900">
               No roles found
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
-              Create a custom role above to begin
-              configuring access.
+              Create a custom role above to begin configuring access.
             </p>
           </div>
         ) : (
@@ -963,6 +1039,7 @@ export default function RolesPage() {
                               filteredRoles.length === 1
                             ) {
                               event.preventDefault();
+
                               selectRole(
                                 filteredRoles[0],
                                 permissions
@@ -974,8 +1051,7 @@ export default function RolesPage() {
                         />
 
                         <p className="mt-2 text-xs text-slate-500">
-                          {filteredRoles.length} of {roles.length} roles
-                          available
+                          {filteredRoles.length} of {accessibleRoles.length} roles available
                         </p>
                       </div>
 
@@ -1036,7 +1112,8 @@ export default function RolesPage() {
                       </div>
 
                       {roleSearch.trim() &&
-                        !matchingRoleExists && (
+                        !matchingRoleExists &&
+                        !isProtectedRoleName(roleSearch) && (
                           <div className="border-t border-slate-100 bg-slate-50 p-3">
                             <p className="mb-2 break-words text-xs text-slate-600">
                               Create role:{" "}
@@ -1091,8 +1168,7 @@ export default function RolesPage() {
                       </span>
 
                       <span className="text-xs text-slate-500">
-                        {totalSelected} visible permissions
-                        enabled
+                        {totalSelected} visible permissions enabled
                       </span>
                     </div>
                   </div>
@@ -1100,8 +1176,9 @@ export default function RolesPage() {
 
                 <div className="mt-4 border-t border-slate-100 pt-4">
                   <p className="text-xs leading-5 text-slate-500">
-                    Select ADMIN, MANAGER, EMPLOYEE, or any
-                    custom role to configure its access.
+                    {isAdmin
+                      ? "You can configure ADMIN, MANAGER, EMPLOYEE, and all custom roles."
+                      : "You can configure MANAGER, EMPLOYEE, and custom roles. ADMIN is restricted."}
                   </p>
                 </div>
               </div>
@@ -1130,8 +1207,7 @@ export default function RolesPage() {
                         </div>
 
                         <p className="mt-1 text-sm text-slate-500">
-                          Configure the information and access
-                          rights for this role.
+                          Configure the information and access rights for this role.
                         </p>
                       </div>
 
@@ -1160,8 +1236,7 @@ export default function RolesPage() {
                         </h3>
 
                         <p className="mt-1 text-xs text-slate-500">
-                          Update the role name and its
-                          description.
+                          Update the role name and its description.
                         </p>
                       </div>
 
@@ -1185,8 +1260,7 @@ export default function RolesPage() {
 
                           {!canEditSelectedRole && (
                             <p className="mt-1.5 text-xs text-slate-400">
-                              ADMIN and MANAGER names are
-                              protected.
+                              ADMIN and MANAGER names are protected.
                             </p>
                           )}
                         </div>
@@ -1219,8 +1293,7 @@ export default function RolesPage() {
                           </h3>
 
                           <p className="mt-1 text-sm text-slate-500">
-                            Choose which modules and actions
-                            this role can access.
+                            Choose which modules and actions this role can access.
                           </p>
 
                           <p className="mt-2 text-xs font-medium text-blue-700">
@@ -1269,8 +1342,7 @@ export default function RolesPage() {
                           </p>
 
                           <p className="mt-1 text-sm text-slate-500">
-                            There are currently no visible
-                            modules to configure.
+                            There are currently no visible modules to configure.
                           </p>
                         </div>
                       ) : (
@@ -1313,8 +1385,7 @@ export default function RolesPage() {
 
                                       <p className="mt-1 break-words text-xs text-slate-500">
                                         {selectedCount} of{" "}
-                                        {moduleIds.length}{" "}
-                                        permissions enabled
+                                        {moduleIds.length} permissions enabled
                                       </p>
                                     </div>
 
@@ -1369,13 +1440,11 @@ export default function RolesPage() {
                                     )
                                   )}
 
-                                  {module.permissions.length ===
-                                    0 && (
-                                      <p className="col-span-full min-w-0 break-words py-3 text-center text-xs text-slate-400">
-                                        No permissions configured
-                                        for this module.
-                                      </p>
-                                    )}
+                                  {module.permissions.length === 0 && (
+                                    <p className="col-span-full min-w-0 break-words py-3 text-center text-xs text-slate-400">
+                                      No permissions configured for this module.
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -1414,20 +1483,18 @@ export default function RolesPage() {
 
                     {isProtectedRole && (
                       <p className="mt-3 break-words rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs leading-5 text-blue-800">
-                        ADMIN and MANAGER have full access to
-                        all permissions. Their role names,
-                        descriptions, and permissions are
+                        ADMIN and MANAGER have full access to all permissions.
+                        Their role names, descriptions, and permissions are
                         protected from modification here.
                       </p>
                     )}
 
                     {isEmployeeRole(selectedRole.name) && (
                       <p className="mt-3 break-words rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-800">
-                        EMPLOYEE is treated as a dynamically
-                        manageable role in this interface.
-                        You can update its description,
-                        permissions, and name, or delete it
-                        when permitted by the API.
+                        EMPLOYEE is treated as a dynamically manageable role
+                        in this interface. You can update its description,
+                        permissions, and name, or delete it when permitted by
+                        the API.
                       </p>
                     )}
                   </div>

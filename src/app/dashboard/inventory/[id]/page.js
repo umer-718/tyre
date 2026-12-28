@@ -1685,161 +1685,161 @@ function InventoryProductContent() {
             </SectionCard>
 
             <SectionCard
-  title="Product Attributes"
-  subtitle="Add or update product specifications and characteristics."
->
-  {editing ? (
-    <div className="space-y-4">
-      {Object.entries(
-        (() => {
-          try {
-            return JSON.parse(attributesText || "{}");
-          } catch {
-            return {};
-          }
-        })()
-      ).length === 0 && (
-        <p className="text-sm text-slate-500">
-          No attributes added yet. Click below to add your first attribute.
-        </p>
-      )}
-
-      {(() => {
-        let parsedAttributes = {};
-
-        try {
-          parsedAttributes = JSON.parse(attributesText || "{}");
-        } catch {
-          parsedAttributes = {};
-        }
-
-        const entries = Object.entries(parsedAttributes);
-
-        return (
-          <>
-            {entries.map(([name, value], index) => (
-              <div
-                key={`${index}-${name}`}
-                className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-[1fr_1.5fr_auto]"
-              >
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-600">
-                    Attribute Name
-                  </label>
-                  <input
-                    className={inputClass}
-                    value={name}
-                    placeholder="e.g. Season"
-                    onChange={(e) => {
-                      const updated = [...entries];
-                      updated[index] = [e.target.value, value];
-
-                      const nextAttributes = Object.fromEntries(updated);
-                      setAttributesText(
-                        JSON.stringify(nextAttributes, null, 2)
-                      );
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-600">
-                    Attribute Value
-                  </label>
-                  <input
-                    className={inputClass}
-                    value={String(value ?? "")}
-                    placeholder="e.g. Summer"
-                    onChange={(e) => {
-                      const updated = [...entries];
-                      updated[index] = [name, e.target.value];
-
-                      setAttributesText(
-                        JSON.stringify(
-                          Object.fromEntries(updated),
-                          null,
-                          2
-                        )
-                      );
-                    }}
-                  />
-                </div>
-
-                <div className="flex items-end">
-                  <button
-  type="button"
-  onClick={() => {
-    const confirmed = window.confirm(
-      `Are you sure you want to remove the "${name}" attribute?`
-    );
-
-    if (!confirmed) return;
-
-    const updated = entries.filter((_, i) => i !== index);
-
-    setAttributesText(
-      JSON.stringify(
-        Object.fromEntries(updated),
-        null,
-        2
-      )
-    );
-  }}
-  className="w-full rounded-lg border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50 sm:w-auto"
->
-  Remove
-</button>
-                </div>
-              </div>
-            ))}
-
-            <button
-              type="button"
-              onClick={() => {
-                const updated = [
-                  ...entries,
-                  [`Attribute ${entries.length + 1}`, ""],
-                ];
-
-                setAttributesText(
-                  JSON.stringify(
-                    Object.fromEntries(updated),
-                    null,
-                    2
-                  )
-                );
-              }}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700"
+              title="Product Attributes"
+              subtitle="Add or update product specifications and characteristics."
             >
-              <span className="text-lg leading-none">+</span>
-              Add Attribute
-            </button>
+              {editing ? (
+                <div className="space-y-4">
+                  {Object.entries(
+                    (() => {
+                      try {
+                        return JSON.parse(attributesText || "{}");
+                      } catch {
+                        return {};
+                      }
+                    })()
+                  ).length === 0 && (
+                      <p className="text-sm text-slate-500">
+                        No attributes added yet. Click below to add your first attribute.
+                      </p>
+                    )}
 
-            <p className="text-xs text-slate-500">
-              Add unlimited attributes. For example: Season, Size, Load Index,
-              Speed Rating, Mileage Warranty, and more.
-            </p>
-          </>
-        );
-      })()}
-    </div>
-  ) : Object.keys(attributes).length > 0 ? (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {Object.entries(attributes).map(([name, value]) => (
-        <AttributeCard
-          key={name}
-          name={name}
-          value={value}
-        />
-      ))}
-    </div>
-  ) : (
-    <EmptyState
-      title="No attributes available"
-      description="No additional specifications have been added to this product."
-    />
-  )}
-</SectionCard>
+                  {(() => {
+                    let parsedAttributes = {};
+
+                    try {
+                      parsedAttributes = JSON.parse(attributesText || "{}");
+                    } catch {
+                      parsedAttributes = {};
+                    }
+
+                    const entries = Object.entries(parsedAttributes);
+
+                    return (
+                      <>
+                        {entries.map(([name, value], index) => (
+                          <div
+                            key={`${index}-${name}`}
+                            className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-[1fr_1.5fr_auto]"
+                          >
+                            <div>
+                              <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                                Attribute Name
+                              </label>
+                              <input
+                                className={inputClass}
+                                value={name}
+                                placeholder="e.g. Season"
+                                onChange={(e) => {
+                                  const updated = [...entries];
+                                  updated[index] = [e.target.value, value];
+
+                                  const nextAttributes = Object.fromEntries(updated);
+                                  setAttributesText(
+                                    JSON.stringify(nextAttributes, null, 2)
+                                  );
+                                }}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                                Attribute Value
+                              </label>
+                              <input
+                                className={inputClass}
+                                value={String(value ?? "")}
+                                placeholder="e.g. Summer"
+                                onChange={(e) => {
+                                  const updated = [...entries];
+                                  updated[index] = [name, e.target.value];
+
+                                  setAttributesText(
+                                    JSON.stringify(
+                                      Object.fromEntries(updated),
+                                      null,
+                                      2
+                                    )
+                                  );
+                                }}
+                              />
+                            </div>
+
+                            <div className="flex items-end">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const confirmed = window.confirm(
+                                    `Are you sure you want to remove the "${name}" attribute?`
+                                  );
+
+                                  if (!confirmed) return;
+
+                                  const updated = entries.filter((_, i) => i !== index);
+
+                                  setAttributesText(
+                                    JSON.stringify(
+                                      Object.fromEntries(updated),
+                                      null,
+                                      2
+                                    )
+                                  );
+                                }}
+                                className="w-full rounded-lg border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50 sm:w-auto"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = [
+                              ...entries,
+                              [`Attribute ${entries.length + 1}`, ""],
+                            ];
+
+                            setAttributesText(
+                              JSON.stringify(
+                                Object.fromEntries(updated),
+                                null,
+                                2
+                              )
+                            );
+                          }}
+                          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700"
+                        >
+                          <span className="text-lg leading-none">+</span>
+                          Add Attribute
+                        </button>
+
+                        <p className="text-xs text-slate-500">
+                          Add unlimited attributes. For example: Season, Size, Load Index,
+                          Speed Rating, Mileage Warranty, and more.
+                        </p>
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : Object.keys(attributes).length > 0 ? (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {Object.entries(attributes).map(([name, value]) => (
+                    <AttributeCard
+                      key={name}
+                      name={name}
+                      value={value}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <EmptyState
+                  title="No attributes available"
+                  description="No additional specifications have been added to this product."
+                />
+              )}
+            </SectionCard>
           </form>
         )}
 

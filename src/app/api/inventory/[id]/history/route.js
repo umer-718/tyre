@@ -5,9 +5,11 @@ import { requirePermission } from "@/lib/permissions";
 import { getAccessibleWarehouseIds } from "@/lib/warehouse-access";
 
 function validId(value) {
-  return /^\d+$/.test(String(value ?? "")) &&
+  return (
+    /^\d+$/.test(String(value ?? "")) &&
     Number.isSafeInteger(Number(value)) &&
-    Number(value) > 0;
+    Number(value) > 0
+  );
 }
 
 function parseJson(value, fallback = null) {
@@ -52,6 +54,22 @@ export async function GET(request, context) {
       );
     }
 
+    // Determine the logged-in user's role.
+    const currentRole = String(access.user?.role ?? "")
+      .trim()
+      .toUpperCase();
+
+    // Managers must not see records created by ADMIN users.
+    // Administrators can see records from every role.
+    const roleCondition =
+      currentRole === "MANAGER"
+        ? `AND (
+             u.id IS NULL
+             OR UPPER(TRIM(COALESCE(r.name, ''))) <> 'ADMIN'
+           )`
+        : "";
+
+    // Preserve warehouse-level stock history restrictions.
     const warehouseIds = await getAccessibleWarehouseIds(access.user);
 
     let stockCondition = "";
@@ -68,73 +86,85 @@ export async function GET(request, context) {
       }
     }
 
-    const [productHistoryResult, movementResult, auditResult] =
-      await Promise.all([
-        pool.query(
-          `SELECT
-             h.id,
-             h.product_id,
-             h.sku,
-             h.action,
-             h.before_data,
-             h.after_data,
-             h.notes,
-             h.created_by,
-             h.created_at,
-             u.full_name AS user_name
-           FROM inventory_product_history h
-           LEFT JOIN users u ON u.id = h.created_by
-           WHERE h.product_id = ?
-           ORDER BY h.created_at DESC, h.id DESC
-           LIMIT 200`,
-          [productId]
-        ),
+    const [
+      productHistoryResult,
+      movementResult,
+      auditResult,
+    ] = await Promise.all([
+      // Product changes
+      pool.query(
+        `SELECT
+           h.id,
+           h.product_id,
+           h.sku,
+           h.action,
+           h.before_data,
+           h.after_data,
+           h.notes,
+           h.created_by,
+           h.created_at,
+           u.full_name AS user_name
+         FROM inventory_product_history h
+         LEFT JOIN users u ON u.id = h.created_by
+         LEFT JOIN roles r ON r.id = u.role_id
+         WHERE h.product_id = ?
+           ${roleCondition}
+         ORDER BY h.created_at DESC, h.id DESC
+         LIMIT 200`,
+        [productId]
+      ),
 
-        pool.query(
-          `SELECT
-             m.id,
-             m.product_id,
-             m.warehouse_id,
-             w.name AS warehouse_name,
-             m.movement_type,
-             m.quantity_change,
-             m.quantity_before,
-             m.quantity_after,
-             m.reference,
-             m.transfer_reference,
-             m.notes,
-             m.created_by,
-             m.created_at,
-             u.full_name AS user_name
-           FROM inventory_stock_movements m
-           LEFT JOIN warehouses w ON w.id = m.warehouse_id
-           LEFT JOIN users u ON u.id = m.created_by
-           WHERE m.product_id = ?
-             ${stockCondition}
-           ORDER BY m.created_at DESC, m.id DESC
-           LIMIT 200`,
-          stockValues
-        ),
+      // Stock movements
+      pool.query(
+        `SELECT
+           m.id,
+           m.product_id,
+           m.warehouse_id,
+           w.name AS warehouse_name,
+           m.movement_type,
+           m.quantity_change,
+           m.quantity_before,
+           m.quantity_after,
+           m.reference,
+           m.transfer_reference,
+           m.notes,
+           m.created_by,
+           m.created_at,
+           u.full_name AS user_name
+         FROM inventory_stock_movements m
+         LEFT JOIN warehouses w ON w.id = m.warehouse_id
+         LEFT JOIN users u ON u.id = m.created_by
+         LEFT JOIN roles r ON r.id = u.role_id
+         WHERE m.product_id = ?
+           ${stockCondition}
+           ${roleCondition}
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT 200`,
+        stockValues
+      ),
 
-        pool.query(
-          `SELECT
-             a.id,
-             a.user_id,
-             a.action,
-             a.entity_type,
-             a.entity_id,
-             a.details,
-             a.created_at,
-             u.full_name AS user_name
-           FROM audit_logs a
-           LEFT JOIN users u ON u.id = a.user_id
-           WHERE a.entity_type = 'inventory_product'
-             AND a.entity_id = ?
-           ORDER BY a.created_at DESC, a.id DESC
-           LIMIT 200`,
-          [String(productId)]
-        ),
-      ]);
+      // Audit history
+      pool.query(
+        `SELECT
+           a.id,
+           a.user_id,
+           a.action,
+           a.entity_type,
+           a.entity_id,
+           a.details,
+           a.created_at,
+           u.full_name AS user_name
+         FROM audit_logs a
+         LEFT JOIN users u ON u.id = a.user_id
+         LEFT JOIN roles r ON r.id = u.role_id
+         WHERE a.entity_type = 'inventory_product'
+           AND a.entity_id = ?
+           ${roleCondition}
+         ORDER BY a.created_at DESC, a.id DESC
+         LIMIT 200`,
+        [String(productId)]
+      ),
+    ]);
 
     const productHistory = productHistoryResult.rows.map((row) => ({
       id: `product-${row.id}`,

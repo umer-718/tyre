@@ -97,16 +97,12 @@ export default function CustomersPage() {
   // LOAD CUSTOMERS
   // -------------------------------------------------------
 
+    // -------------------------------------------------------
+  // LOAD CUSTOMERS
+  // -------------------------------------------------------
+
   const loadCustomers = useCallback(async () => {
-    if (!canView) {
-      setCustomers([]);
-      setLoading(false);
-      return;
-    }
-
     try {
-      setLoading(true);
-
       const response = await fetch(
         `/api/customers?search=${encodeURIComponent(search)}`,
         { cache: "no-store" }
@@ -127,12 +123,53 @@ export default function CustomersPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, canView]);
+  }, [search]);
+
+  useEffect(() => {
+    if (permissionsLoading || !canView) return;
+
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `/api/customers?search=${encodeURIComponent(search)}`,
+          { cache: "no-store" }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.error || "Unable to load customers."
+          );
+        }
+
+        if (!cancelled) {
+          setCustomers(data.customers || []);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [search, permissionsLoading, canView]);
 
   useEffect(() => {
     if (permissionsLoading) return;
 
-    if (!canView) {
+    if (!permissionsLoading && !canView) {
       setLoading(false);
       setCustomers([]);
       return;

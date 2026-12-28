@@ -73,6 +73,15 @@ export async function GET() {
       return errorResponse("Authentication required.", 401);
     }
 
+    const currentUserRole = normalizeRole(user.role);
+
+    if (!["ADMIN", "MANAGER"].includes(currentUserRole)) {
+      return errorResponse(
+        "Administrator or Manager access required.",
+        403
+      );
+    }
+
     const [
       rolesResult,
       modulesResult,
@@ -146,7 +155,23 @@ export async function GET() {
       permissionsResult.rows || []
     ).map((permission) => Number(permission.id));
 
-    const roles = (rolesResult.rows || []).map((role) => ({
+    const accessibleRoles = (rolesResult.rows || []).filter((role) => {
+      const roleName = normalizeRole(role.name);
+
+      // ADMIN can see every role.
+      if (currentUserRole === "ADMIN") {
+        return true;
+      }
+
+      // MANAGER cannot see ADMIN.
+      if (currentUserRole === "MANAGER") {
+        return roleName !== "ADMIN";
+      }
+
+      return false;
+    });
+
+    const roles = accessibleRoles.map((role) => ({
       ...role,
       permissions: isProtectedRole(role.name)
         ? allPermissionIds
@@ -154,11 +179,12 @@ export async function GET() {
     }));
 
     return NextResponse.json({
-      success: true,
-      roles,
-      modules: modulesResult.rows || [],
-      permissions: permissionsResult.rows || [],
-    });
+  success: true,
+  currentUserRole,
+  roles,
+  modules: modulesResult.rows || [],
+  permissions: permissionsResult.rows || [],
+});
   } catch (error) {
     console.error("Get roles error:", error);
 
@@ -260,7 +286,7 @@ export async function POST(request) {
     );
   } catch (error) {
     if (client) {
-      await client.query("ROLLBACK").catch(() => {});
+      await client.query("ROLLBACK").catch(() => { });
     }
 
     if (
@@ -372,6 +398,18 @@ export async function PATCH(request) {
     const role = roleResult.rows[0];
     const currentRoleName = normalizeRole(role.name);
     const protectedRole = isProtectedRole(role.name);
+
+    if (
+  normalizeRole(access.user.role) === "MANAGER" &&
+  currentRoleName === "ADMIN"
+) {
+  await client.query("ROLLBACK");
+
+  return errorResponse(
+    "Managers cannot modify the ADMIN role.",
+    403
+  );
+}
 
     if (
       protectedRole &&
@@ -541,7 +579,7 @@ export async function PATCH(request) {
     });
   } catch (error) {
     if (client) {
-      await client.query("ROLLBACK").catch(() => {});
+      await client.query("ROLLBACK").catch(() => { });
     }
 
     if (
@@ -609,6 +647,18 @@ export async function DELETE(request) {
 
     const role = roleResult.rows[0];
     const roleName = normalizeRole(role.name);
+
+    if (
+  normalizeRole(access.user.role) === "MANAGER" &&
+  roleName === "ADMIN"
+) {
+  await client.query("ROLLBACK");
+
+  return errorResponse(
+    "Managers cannot delete the ADMIN role.",
+    403
+  );
+}
 
     if (isProtectedRole(roleName)) {
       await client.query("ROLLBACK");
@@ -716,7 +766,7 @@ export async function DELETE(request) {
     });
   } catch (error) {
     if (client) {
-      await client.query("ROLLBACK").catch(() => {});
+      await client.query("ROLLBACK").catch(() => { });
     }
 
     console.error("Delete role error:", error);

@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 
 import pool from "@/lib/db";
@@ -23,19 +24,31 @@ function validDate(value) {
   );
 }
 
+function normalizeRole(role) {
+  return String(role || "").trim().toUpperCase();
+}
+
 export async function GET(request) {
   try {
     /*
     |--------------------------------------------------------------------------
-    | Authentication
+    | Authentication and role authorization
     |--------------------------------------------------------------------------
-    | All authenticated roles can view audit logs.
     */
 
     const user = await getCurrentUser();
 
     if (!user) {
       return errorResponse("Authentication required.", 401);
+    }
+
+    const currentRole = normalizeRole(user.role);
+
+    if (!["ADMIN", "MANAGER"].includes(currentRole)) {
+      return errorResponse(
+        "You do not have permission to view audit logs.",
+        403
+      );
     }
 
     const { searchParams } = new URL(request.url);
@@ -71,9 +84,11 @@ export async function GET(request) {
     const to = String(searchParams.get("to") || "").trim();
     const userId = String(searchParams.get("userId") || "").trim();
     const action = String(searchParams.get("action") || "").trim();
+
     const entityType = String(
       searchParams.get("entityType") || ""
     ).trim();
+
     const search = String(
       searchParams.get("search") || ""
     ).trim();
@@ -116,6 +131,24 @@ export async function GET(request) {
       conditions.push(sql);
       values.push(value);
     };
+
+    /*
+      MANAGER cannot see logs created by ADMIN.
+
+      This condition is applied to BOTH the count query
+      and the records query.
+
+      ADMIN can see every user's logs.
+    */
+
+    if (currentRole === "MANAGER") {
+      conditions.push(`
+        (
+          al.user_id IS NULL
+          OR UPPER(TRIM(COALESCE(r.name, ''))) <> 'ADMIN'
+        )
+      `);
+    }
 
     if (from) {
       addCondition(
@@ -192,6 +225,9 @@ export async function GET(request) {
         LEFT JOIN users u
           ON u.id = al.user_id
 
+        LEFT JOIN roles r
+          ON r.id = u.role_id
+
         ${whereClause}
       `,
       values
@@ -232,6 +268,9 @@ export async function GET(request) {
 
         LEFT JOIN users u
           ON u.id = al.user_id
+
+        LEFT JOIN roles r
+          ON r.id = u.role_id
 
         ${whereClause}
 
