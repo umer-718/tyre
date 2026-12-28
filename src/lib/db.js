@@ -5,8 +5,7 @@ const globalForMySQL = globalThis;
 
 /* =========================================================
    SQL PLACEHOLDER CONVERSION
-   Supports PostgreSQL-style $1 placeholders
-   while using MySQL internally.
+   Supports PostgreSQL-style $1 placeholders.
 ========================================================= */
 
 function convertPlaceholders(sql, values = []) {
@@ -41,6 +40,36 @@ function convertPlaceholders(sql, values = []) {
     sql: convertedSql,
     parameters,
   };
+}
+
+/* =========================================================
+   TI DB PAGINATION COMPATIBILITY
+
+   TiDB Cloud may reject prepared LIMIT/OFFSET parameters.
+
+   Use mysql2.query() for those statements.
+   mysql2 safely formats the supplied parameters.
+
+   All other queries continue using execute().
+========================================================= */
+
+function hasParameterizedPagination(sql) {
+  const text = String(sql);
+
+  const paginationPattern =
+    /\bLIMIT\s+(?:\?|\d+)(?:\s*,\s*(?:\?|\d+))?(?:\s+OFFSET\s+(?:\?|\d+))?/i;
+
+  const match = text.match(paginationPattern);
+
+  return Boolean(match && match[0].includes("?"));
+}
+
+async function runQuery(executor, sql, parameters = []) {
+  if (hasParameterizedPagination(sql)) {
+    return executor.query(sql, parameters);
+  }
+
+  return executor.execute(sql, parameters);
 }
 
 /* =========================================================
@@ -101,7 +130,8 @@ async function executeQuery(connection, sql, values = []) {
   const converted = convertPlaceholders(sql, values);
 
   try {
-    const [result, fields] = await connection.execute(
+    const [result, fields] = await runQuery(
+      connection,
       converted.sql,
       converted.parameters
     );
@@ -126,6 +156,7 @@ const mysqlPool =
     port: Number(process.env.MYSQL_PORT || 3306),
     database: process.env.MYSQL_DATABASE || "tyre_erp",
     user: process.env.MYSQL_USER || "root",
+
     password:
       process.env.MYSQL_PASSWORD ||
       process.env.DB_PASSWORD,
@@ -166,7 +197,8 @@ const db = {
     const converted = convertPlaceholders(sql, values);
 
     try {
-      const [result, fields] = await mysqlPool.execute(
+      const [result, fields] = await runQuery(
+        mysqlPool,
         converted.sql,
         converted.parameters
       );
@@ -185,7 +217,9 @@ const db = {
     return {
       query(sql, values = []) {
         if (released) {
-          throw new Error("Database connection has already been released.");
+          throw new Error(
+            "Database connection has already been released."
+          );
         }
 
         return executeQuery(connection, sql, values);
