@@ -39,6 +39,7 @@ export async function GET(request, context) {
 
     const productId = Number(id);
 
+    // Get product information.
     const productResult = await pool.query(
       `SELECT id, sku, name
        FROM inventory_products
@@ -54,20 +55,36 @@ export async function GET(request, context) {
       );
     }
 
-    // Determine the logged-in user's role.
-    const currentRole = String(access.user?.role ?? "")
-      .trim()
-      .toUpperCase();
 
-    // Managers must not see records created by ADMIN users.
-    // Administrators can see records from every role.
-    const roleCondition =
-      currentRole === "MANAGER"
-        ? `AND (
-             u.id IS NULL
-             OR UPPER(TRIM(COALESCE(r.name, ''))) <> 'ADMIN'
-           )`
-        : "";
+    // Role-based history visibility.
+const currentRole = String(access.user?.role ?? "")
+  .trim()
+  .toUpperCase();
+
+let roleCondition = "";
+
+if (currentRole === "ADMIN") {
+  // ADMIN sees all roles.
+  roleCondition = "";
+} else if (currentRole === "MANAGER") {
+  // MANAGER sees everyone except ADMIN.
+  roleCondition = `
+    AND (
+      r.name IS NULL
+      OR UPPER(TRIM(r.name)) <> 'ADMIN'
+    )
+  `;
+} else {
+  // All other current and future roles see each other,
+  // but cannot see ADMIN or MANAGER.
+  roleCondition = `
+    AND (
+      r.name IS NULL
+      OR UPPER(TRIM(r.name)) NOT IN ('ADMIN', 'MANAGER')
+    )
+  `;
+}
+    // ADMIN has no role restriction and can see all history.
 
     // Preserve warehouse-level stock history restrictions.
     const warehouseIds = await getAccessibleWarehouseIds(access.user);
@@ -82,16 +99,18 @@ export async function GET(request, context) {
         stockCondition = `
           AND m.warehouse_id IN (${warehouseIds.map(() => "?").join(",")})
         `;
+
         stockValues.push(...warehouseIds);
       }
     }
 
+    // Fetch all three history sources.
     const [
       productHistoryResult,
       movementResult,
       auditResult,
     ] = await Promise.all([
-      // Product changes
+      // Product changes.
       pool.query(
         `SELECT
            h.id,
@@ -114,7 +133,7 @@ export async function GET(request, context) {
         [productId]
       ),
 
-      // Stock movements
+      // Stock movements.
       pool.query(
         `SELECT
            m.id,
@@ -143,7 +162,7 @@ export async function GET(request, context) {
         stockValues
       ),
 
-      // Audit history
+      // Audit history.
       pool.query(
         `SELECT
            a.id,
@@ -166,6 +185,7 @@ export async function GET(request, context) {
       ),
     ]);
 
+    // Format product history.
     const productHistory = productHistoryResult.rows.map((row) => ({
       id: `product-${row.id}`,
       source: "product",
@@ -178,6 +198,7 @@ export async function GET(request, context) {
       after_data: parseJson(row.after_data),
     }));
 
+    // Format stock history.
     const stockHistory = movementResult.rows.map((row) => ({
       id: `stock-${row.id}`,
       source: "stock",
@@ -193,6 +214,7 @@ export async function GET(request, context) {
       transfer_reference: row.transfer_reference,
     }));
 
+    // Format audit history.
     const auditHistory = auditResult.rows.map((row) => ({
       id: `audit-${row.id}`,
       source: "audit",
@@ -203,6 +225,7 @@ export async function GET(request, context) {
       details: parseJson(row.details, {}),
     }));
 
+    // Combine and sort all history.
     const history = [
       ...productHistory,
       ...stockHistory,
@@ -223,7 +246,10 @@ export async function GET(request, context) {
     console.error("Inventory product history GET error:", error);
 
     return NextResponse.json(
-      { success: false, message: "Unable to load product history." },
+      {
+        success: false,
+        message: "Unable to load product history.",
+      },
       { status: 500 }
     );
   }
