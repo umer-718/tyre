@@ -466,11 +466,11 @@ export default function AddVendorPage() {
           </p>
 
           <Link
-            href="/dashboard"
-            className={`${primaryButton} mt-6`}
-          >
-            Back to Dashboard
-          </Link>
+  href="/dashboard/purchases"
+  className={`${primaryButton} mt-6`}
+>
+  Back to Purchases
+</Link>
         </div>
       </main>
     );
@@ -489,11 +489,11 @@ export default function AddVendorPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <Link
-              href="/dashboard"
-              className="text-sm font-medium text-slate-500 hover:text-slate-900"
-            >
-               Back to Dashboard
-            </Link>
+  href="/dashboard/purchases"
+  className={`${primaryButton} mt-6`}
+>
+  Back to Purchases
+</Link>
 
             <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
               Vendor Management
@@ -553,8 +553,6 @@ export default function AddVendorPage() {
             </button>
           </div>
         )}
-
-        {/* SUMMARY CARDS */}
 
         {/* VENDOR LIST */}
 

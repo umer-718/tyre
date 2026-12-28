@@ -482,7 +482,7 @@ export default function SalesReturnsReportPage() {
             href="/dashboard/sales/returns"
             className="mb-3 inline-flex text-sm font-semibold text-slate-600 hover:text-slate-900"
           >
-            ← Back to Sales Returns
+             Back to Sales Returns
           </Link>
 
           <h1 className="text-2xl font-bold text-slate-900">

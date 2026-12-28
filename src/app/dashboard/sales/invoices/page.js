@@ -450,11 +450,11 @@ export default function SalesInvoicesReportPage() {
           </p>
 
           <Link
-            href="/dashboard"
-            className="mt-6 inline-flex rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
-          >
-            Back to Dashboard
-          </Link>
+  href="/dashboard/sales"
+  className="mt-6 inline-flex rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+>
+   Back to Sales
+</Link>
         </div>
       </main>
     );
@@ -472,11 +472,11 @@ export default function SalesInvoicesReportPage() {
 
         <div>
           <Link
-            href="/dashboard"
-            className="mb-3 inline-flex text-sm font-semibold text-slate-600 hover:text-slate-900"
-          >
-            ← Back to Dashboard
-          </Link>
+  href="/dashboard/sales"
+  className="mb-3 inline-flex text-sm font-semibold text-slate-600 hover:text-slate-900"
+>
+   Back to Sales
+</Link>
 
           <h1 className="text-2xl font-bold text-slate-900">
             Sales Invoice Report

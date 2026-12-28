@@ -83,9 +83,8 @@ function StatusBadge({ value }) {
 
   return (
     <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
-        styles[value] || "bg-gray-100 text-gray-700"
-      }`}
+      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${styles[value] || "bg-gray-100 text-gray-700"
+        }`}
     >
       {settlementLabels[value] || value || "—"}
     </span>
@@ -551,10 +550,10 @@ export default function PurchaseReturnsReportPage() {
           </p>
 
           <Link
-            href="/dashboard"
+            href="/dashboard/purchases/returns"
             className="mt-5 inline-flex rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-gray-800"
           >
-            Back to Dashboard
+            Back to Purchase Returns
           </Link>
         </div>
       </main>
@@ -583,10 +582,10 @@ export default function PurchaseReturnsReportPage() {
           </p>
 
           <Link
-            href="/dashboard"
+            href="/dashboard/purchases/returns"
             className="mt-5 inline-flex rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-gray-800"
           >
-            Back to Dashboard
+            Back to Purchase Returns
           </Link>
         </div>
       </main>
@@ -615,10 +614,10 @@ export default function PurchaseReturnsReportPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href="/dashboard/purchases"
-              className={buttonClass}
+              href="/dashboard/purchases/returns"
+              className="inline-flex items-center justify-center rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-800"
             >
-              Back to Purchases
+              Back to Purchase Returns
             </Link>
 
             {canCreate && (

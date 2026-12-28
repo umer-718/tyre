@@ -1144,11 +1144,11 @@ return (
 
         <div className="flex flex-wrap gap-2">
           <Link
-            href="/dashboard"
-            className={`${buttonClass} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
-          >
-            Back to Dashboard
-          </Link>
+  href="/dashboard/sales"
+  className={`${buttonClass} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
+>
+  Back to Sales
+</Link>
 
           {canCreateSale && (
   <button

@@ -336,11 +336,11 @@ export default function CustomersPage() {
           </p>
 
           <Link
-            href="/dashboard"
-            className="mt-6 inline-flex rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-700"
-          >
-            Back to Dashboard
-          </Link>
+  href="/dashboard/sales"
+  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100"
+>
+  Back to Sales
+</Link>
         </div>
       </main>
     );
@@ -358,11 +358,11 @@ export default function CustomersPage() {
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
-            href="/dashboard"
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100"
-          >
-            Back to Dashboard
-          </Link>
+  href="/dashboard/sales"
+  className="mt-6 inline-flex rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-700"
+>
+  Back to Sales
+</Link>
 
           {canCreate && (
             <button

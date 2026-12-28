@@ -505,12 +505,11 @@ export default function AccountingRecordsPage() {
             </button>
 
             <Link
-              href="/dashboard/chart-of-accounts"
-              className={primaryButtonClass}
-            >
-              <span></span>
-              Chart of Accounts
-            </Link>
+  href="/dashboard/chart-of-accounts"
+  className={primaryButtonClass}
+>
+  Back to Chart of Accounts
+</Link>
           </div>
         </div>
       </header>

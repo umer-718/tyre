@@ -48,7 +48,7 @@ function parseBinLocations(value) {
 
    Includes:
    - All active warehouses
-   - Active and archived products
+   - Active products only
    - Products without stock records
    - Combined stock quantities
    - All warehouse/rack/bin locations
@@ -121,10 +121,13 @@ export async function GET(request) {
        PRODUCT SEARCH
     ===================================================== */
 
-    const productConditions = [];
-    const productValues = [];
+    const productConditions = [
+  "p.is_active = 1"
+];
 
-    if (search) {
+const productValues = [];
+
+if (search) {
       productConditions.push(`
         (
           LOWER(COALESCE(p.sku, '')) LIKE LOWER(?)

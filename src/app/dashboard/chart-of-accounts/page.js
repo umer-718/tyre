@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 const ACCOUNT_TYPES = [
@@ -337,7 +338,7 @@ export default function ChartOfAccountsPage() {
         if (
           editingAccount &&
           String(getAccountId(account)) ===
-            String(getAccountId(editingAccount))
+          String(getAccountId(editingAccount))
         ) {
           return false;
         }
@@ -536,9 +537,9 @@ export default function ChartOfAccountsPage() {
 
       setSuccess(
         data?.message ||
-          (editingAccount
-            ? "Account updated successfully."
-            : "Account created successfully.")
+        (editingAccount
+          ? "Account updated successfully."
+          : "Account created successfully.")
       );
 
       await fetchAccounts();
@@ -693,9 +694,8 @@ export default function ChartOfAccountsPage() {
                   title={isExpanded ? "Collapse group" : "Expand group"}
                 >
                   <svg
-                    className={`h-3.5 w-3.5 transition-transform ${
-                      isExpanded ? "rotate-90" : ""
-                    }`}
+                    className={`h-3.5 w-3.5 transition-transform ${isExpanded ? "rotate-90" : ""
+                      }`}
                     viewBox="0 0 20 20"
                     fill="currentColor"
                   >
@@ -711,9 +711,8 @@ export default function ChartOfAccountsPage() {
               )}
 
               <span
-                className={`font-mono text-sm ${
-                  group ? "font-bold text-gray-900" : "text-gray-600"
-                }`}
+                className={`font-mono text-sm ${group ? "font-bold text-gray-900" : "text-gray-600"
+                  }`}
               >
                 {getAccountCode(account)}
               </span>
@@ -741,17 +740,16 @@ export default function ChartOfAccountsPage() {
               )}
 
               <span
-                className={`text-sm ${
-                  group
+                className={`text-sm ${group
                     ? "font-semibold text-gray-900"
                     : "font-medium text-gray-700"
-                }`}
+                  }`}
               >
                 {getAccountName(account)}
               </span>
 
               {account.is_system_account === 1 ||
-              account.is_system_account === true ? (
+                account.is_system_account === true ? (
                 <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
                   System
                 </span>
@@ -769,11 +767,10 @@ export default function ChartOfAccountsPage() {
 
           <td className="px-4 py-3">
             <span
-              className={`inline-flex rounded-md px-2 py-1 text-xs font-semibold ${
-                String(account.normal_balance).toUpperCase() === "CREDIT"
+              className={`inline-flex rounded-md px-2 py-1 text-xs font-semibold ${String(account.normal_balance).toUpperCase() === "CREDIT"
                   ? "bg-gray-100 text-gray-700"
                   : "bg-white text-gray-700 ring-1 ring-inset ring-gray-200"
-              }`}
+                }`}
             >
               {account.normal_balance || "—"}
             </span>
@@ -781,16 +778,14 @@ export default function ChartOfAccountsPage() {
 
           <td className="px-4 py-3">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                active
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${active
                   ? "bg-gray-100 text-gray-800"
                   : "bg-red-50 text-red-700"
-              }`}
+                }`}
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  active ? "bg-gray-700" : "bg-red-500"
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${active ? "bg-gray-700" : "bg-red-500"
+                  }`}
               />
               {active ? "Active" : "Inactive"}
             </span>
@@ -933,23 +928,34 @@ export default function ChartOfAccountsPage() {
           </p>
         </div>
 
-        {canCreate ? (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-black px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-gray-800"
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center justify-center rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-100"
           >
-            <svg
-              className="h-4 w-4"
-              viewBox="0 0 20 20"
-              fill="currentColor"
+            Back to Dashboard
+          </Link>
+
+
+          {canCreate ? (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-black px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-gray-800"
             >
-              <path d="M10 3.25a.75.75 0 0 1 .75.75v5.25H16a.75.75 0 0 1 0 1.5h-5.25V16a.75.75 0 0 1-1.5 0v-5.25H4a.75.75 0 0 1 0-1.5h5.25V4a.75.75 0 0 1 .75-.75Z" />
-            </svg>
-            Add Account
-          </button>
-        ) : null}
+              <svg
+                className="h-4 w-4"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+              >
+                <path d="M10 3.25a.75.75 0 0 1 .75.75v5.25H16a.75.75 0 0 1 0 1.5h-5.25V16a.75.75 0 0 1-1.5 0v-5.25H4a.75.75 0 0 1 0-1.5h5.25V4a.75.75 0 0 1 .75-.75Z" />
+              </svg>
+              Add Account
+            </button>
+          ) : null}
+        </div>
       </div>
+
 
       {/* Notifications */}
       {error && !modalOpen ? (
@@ -1117,9 +1123,8 @@ export default function ChartOfAccountsPage() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:bg-gray-50 disabled:opacity-50"
               >
                 <svg
-                  className={`h-3.5 w-3.5 ${
-                    loading ? "animate-spin" : ""
-                  }`}
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""
+                    }`}
                   viewBox="0 0 20 20"
                   fill="currentColor"
                 >
@@ -1150,9 +1155,8 @@ export default function ChartOfAccountsPage() {
                 ].map((heading) => (
                   <th
                     key={heading}
-                    className={`px-4 py-3 text-xs font-bold uppercase tracking-wider text-gray-500 ${
-                      heading === "Actions" ? "text-right" : ""
-                    }`}
+                    className={`px-4 py-3 text-xs font-bold uppercase tracking-wider text-gray-500 ${heading === "Actions" ? "text-right" : ""
+                      }`}
                   >
                     {heading}
                   </th>

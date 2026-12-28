@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 const inputClass =
   "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
@@ -442,6 +443,7 @@ export default function WarehouseStockReportPage() {
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [warehousesLoading, setWarehousesLoading] = useState(true);
+  const router = useRouter();
 
   const activeWarehouses = useMemo(
     () =>
@@ -693,55 +695,22 @@ export default function WarehouseStockReportPage() {
   ===================================================== */
 
   return (
-    <main className="min-h-screen bg-slate-50 px-3 py-5 sm:px-5 sm:py-7 lg:px-8">
-      <div className="mx-auto max-w-[1750px] space-y-6">
+  <main className="min-h-screen bg-slate-50 px-3 py-5 sm:px-5 sm:py-7 lg:px-8">
+    <div className="mx-auto max-w-[1750px] space-y-6">
 
-        {/* Page heading */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-          <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-blue-50 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700">
-                  Inventory Management
-                </span>
+      {/* Back to Inventory */}
+      <div>
+        <button
+          type="button"
+          onClick={() => router.push("/dashboard/inventory")}
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+        >
+          
+          Back to Inventory
+        </button>
+      </div>
 
-                <span className="text-xs text-slate-400">
-                  Reports / Warehouse Stock
-                </span>
-              </div>
-
-              <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-                Warehouse Stock Report
-              </h1>
-
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-                Monitor product quantities, reserved stock and warehouse
-                rack/bin allocations from one place.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={loadReport}
-                disabled={loading}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-              >
-                {loading ? "Refreshing..." : "Refresh Report"}
-              </button>
-
-              <button
-                type="button"
-                onClick={exportCSV}
-                disabled={!rows.length || loading || exporting}
-                className="rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {exporting ? "Exporting..." : "Export CSV"}
-              </button>
-            </div>
-          </div>
-        </section>
-
+ 
         {/* Error */}
         {error && (
           <div
