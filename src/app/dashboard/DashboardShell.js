@@ -14,11 +14,10 @@ function SidebarLink({ href, label, active }) {
   return (
     <Link
       href={href}
-      className={`flex items-center rounded-xl px-3 py-3 text-sm font-medium transition-all duration-200 ${
-        active
+      className={`flex items-center rounded-xl px-3 py-3 text-sm font-medium transition-all duration-200 ${active
           ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
           : "text-slate-300 hover:bg-white/10 hover:text-white"
-      }`}
+        }`}
     >
       <span className="min-w-0 flex-1">{label}</span>
     </Link>
@@ -40,11 +39,10 @@ function SubmenuLink({ href, label, active }) {
   return (
     <Link
       href={href}
-      className={`block rounded-lg px-3 py-2.5 text-xs font-semibold transition ${
-        active
+      className={`block rounded-lg px-3 py-2.5 text-xs font-semibold transition ${active
           ? "bg-blue-600 text-white shadow-md shadow-blue-950/20"
           : "text-slate-400 hover:bg-white/10 hover:text-white"
-      }`}
+        }`}
     >
       {label}
     </Link>
@@ -441,7 +439,7 @@ export default function DashboardShell({
     );
 
   const showAccountingRecords =
-    canViewChartOfAccounts &&
+    canViewAccountingRecords &&
     matchesSearch(
       "Accounting Records",
       "Account Records",
@@ -461,6 +459,7 @@ export default function DashboardShell({
 
   const financeMenuVisible =
     financeMenuOpen ||
+    isAccountingRecordsRoute ||
     (isSearching && showAccountingRecords);
 
   // ========================================================
@@ -729,6 +728,7 @@ export default function DashboardShell({
 
   const warehouseMenuVisible =
     warehouseMenuOpen ||
+    isWarehouseSectionRoute ||
     (isSearching && hasWarehouseSubmenuSearch);
 
   // ========================================================
@@ -896,21 +896,19 @@ export default function DashboardShell({
                 <div className="space-y-1">
 
                   <div
-                    className={`flex items-center rounded-xl transition ${
-                      isInventoryMainRoute
+                    className={`flex items-center rounded-xl transition ${isInventoryMainRoute
                         ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
                         : isInventorySectionRoute
                           ? "bg-white/[0.04]"
                           : ""
-                    }`}
+                      }`}
                   >
                     <Link
                       href="/dashboard/inventory"
-                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${
-                        isInventoryMainRoute
+                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${isInventoryMainRoute
                           ? "text-white"
                           : "text-slate-300 hover:text-white"
-                      }`}
+                        }`}
                     >
                       Inventory Management
                     </Link>
@@ -920,17 +918,17 @@ export default function DashboardShell({
                       showInventoryBrand ||
                       showInventoryCategory ||
                       showInventoryReports) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setInventoryMenuOpen((previous) => !previous)
-                        }
-                        aria-expanded={inventoryMenuVisible}
-                        className="mr-2 rounded-lg px-2 py-2 text-[10px] font-semibold text-slate-400 hover:bg-white/10 hover:text-white"
-                      >
-                        {inventoryMenuVisible ? "Hide" : "Show"}
-                      </button>
-                    )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInventoryMenuOpen((previous) => !previous)
+                          }
+                          aria-expanded={inventoryMenuVisible}
+                          className="mr-2 rounded-lg px-2 py-2 text-[10px] font-semibold text-slate-400 hover:bg-white/10 hover:text-white"
+                        >
+                          {inventoryMenuVisible ? "Hide" : "Show"}
+                        </button>
+                      )}
                   </div>
 
                   {inventoryMenuVisible && (
@@ -997,21 +995,19 @@ export default function DashboardShell({
                 <div className="space-y-1">
 
                   <div
-                    className={`flex items-center rounded-xl transition ${
-                      isSalesRoute
+                    className={`flex items-center rounded-xl transition ${isSalesRoute
                         ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
                         : isSalesSectionRoute
                           ? "bg-white/[0.04]"
                           : ""
-                    }`}
+                      }`}
                   >
                     <Link
                       href="/dashboard/sales"
-                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${
-                        isSalesRoute
+                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${isSalesRoute
                           ? "text-white"
                           : "text-slate-300 hover:text-white"
-                      }`}
+                        }`}
                     >
                       Sales
                     </Link>
@@ -1077,21 +1073,19 @@ export default function DashboardShell({
                 <div className="space-y-1">
 
                   <div
-                    className={`flex items-center rounded-xl transition ${
-                      isPurchasesMainRoute
+                    className={`flex items-center rounded-xl transition ${isPurchasesMainRoute
                         ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
                         : isPurchasesSectionRoute
                           ? "bg-white/[0.04]"
                           : ""
-                    }`}
+                      }`}
                   >
                     <Link
                       href="/dashboard/purchases"
-                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${
-                        isPurchasesMainRoute
+                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${isPurchasesMainRoute
                           ? "text-white"
                           : "text-slate-300 hover:text-white"
-                      }`}
+                        }`}
                     >
                       Purchases
                     </Link>
@@ -1163,38 +1157,37 @@ export default function DashboardShell({
 
                 {showWarehouseMain && (
                   <div
-                    className={`flex items-center rounded-xl transition ${
-                      isWarehouseMainRoute
+                    className={`flex items-center rounded-xl transition ${isWarehouseMainRoute
                         ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
                         : isWarehouseSectionRoute
                           ? "bg-white/[0.04]"
                           : ""
-                    }`}
+                      }`}
                   >
                     <Link
                       href="/dashboard/warehouses"
-                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-semibold transition ${
-                        isWarehouseMainRoute
+                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-semibold transition ${isWarehouseMainRoute
                           ? "text-white"
                           : "text-slate-300 hover:text-white"
-                      }`}
+                        }`}
                     >
                       Warehouse
                     </Link>
 
-                    {(showWarehouseLocations || showStockAdjustments) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setWarehouseMenuOpen((previous) => !previous)
-                        }
-                        aria-expanded={warehouseMenuVisible}
-                        aria-controls="warehouse-submenu"
-                        className="mr-2 shrink-0 rounded-lg px-2 py-2 text-[10px] font-semibold text-slate-400 transition hover:bg-white/10 hover:text-white"
-                      >
-                        {warehouseMenuVisible ? "Hide" : "Show"}
-                      </button>
-                    )}
+                    {showWarehouseMain &&
+                      (showWarehouseLocations || showStockAdjustments) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setWarehouseMenuOpen((previous) => !previous)
+                          }
+                          aria-expanded={warehouseMenuVisible}
+                          aria-controls="warehouse-submenu"
+                          className="mr-2 shrink-0 rounded-lg px-2 py-2 text-[10px] font-semibold text-slate-400 transition hover:bg-white/10 hover:text-white"
+                        >
+                          {warehouseMenuVisible ? "Hide" : "Show"}
+                        </button>
+                      )}
                   </div>
                 )}
 
@@ -1229,73 +1222,73 @@ export default function DashboardShell({
             </SidebarSection>
           )}
 
+
           {/* FINANCE */}
 
-          {showFinanceContent && (
-            <SidebarSection title="Finance">
+{showFinanceContent && (
+  <SidebarSection title="Finance">
+    <div className="space-y-1">
 
-              <div className="space-y-1">
+      {/* CHART OF ACCOUNTS PARENT */}
 
-                {showChartOfAccounts && (
-                  <div
-                    className={`flex items-center rounded-xl transition ${
-                      isChartOfAccountsMainRoute
-                        ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
-                        : isChartOfAccountsRoute
-                          ? "bg-white/[0.04]"
-                          : ""
-                    }`}
-                  >
-                    <Link
-                      href="/dashboard/chart-of-accounts"
-                      className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${
-                        isChartOfAccountsMainRoute
-                          ? "text-white"
-                          : "text-slate-300 hover:text-white"
-                      }`}
-                    >
-                      Chart of Accounts
-                    </Link>
+      {showChartOfAccounts && (
+        <div
+          className={`flex items-center rounded-xl transition ${
+            isChartOfAccountsMainRoute
+              ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
+              : isChartOfAccountsRoute
+                ? "bg-white/[0.04]"
+                : ""
+          }`}
+        >
+          <Link
+            href="/dashboard/chart-of-accounts"
+            onClick={() => setFinanceMenuOpen(true)}
+            className={`min-w-0 flex-1 rounded-xl px-3 py-3 text-sm font-medium transition ${
+              isChartOfAccountsMainRoute
+                ? "text-white"
+                : "text-slate-300 hover:text-white"
+            }`}
+          >
+            Chart of Accounts
+          </Link>
 
-                    {showAccountingRecords && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFinanceMenuOpen((previous) => !previous)
-                        }
-                        aria-expanded={financeMenuVisible}
-                        className="mr-2 rounded-lg px-2 py-2 text-[10px] font-semibold text-slate-400 hover:bg-white/10 hover:text-white"
-                      >
-                        {financeMenuVisible ? "Hide" : "Show"}
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {showAccountingRecords &&
-                  showChartOfAccounts &&
-                  financeMenuVisible && (
-                    <div className="ml-3 space-y-1 border-l border-white/10 py-1 pl-3">
-                      <SubmenuLink
-                        href="/dashboard/chart-of-accounts/records"
-                        label="Accounting Records"
-                        active={isAccountingRecordsRoute}
-                      />
-                    </div>
-                  )}
-
-                {!showChartOfAccounts && showAccountingRecords && (
-                  <SubmenuLink
-                    href="/dashboard/chart-of-accounts/records"
-                    label="Accounting Records"
-                    active={isAccountingRecordsRoute}
-                  />
-                )}
-
-              </div>
-
-            </SidebarSection>
+          {showAccountingRecords && (
+            <button
+              type="button"
+              onClick={() =>
+                setFinanceMenuOpen((previous) => !previous)
+              }
+              aria-expanded={financeMenuVisible}
+              aria-controls="finance-submenu"
+              aria-label="Toggle Chart of Accounts submenu"
+              className="mr-2 shrink-0 rounded-lg px-2 py-2 text-[10px] font-semibold text-slate-400 transition hover:bg-white/10 hover:text-white"
+            >
+              {financeMenuVisible ? "Hide" : "Show"}
+            </button>
           )}
+        </div>
+      )}
+
+      {/* ACCOUNTING RECORDS SUBMENU */}
+
+      {showAccountingRecords &&
+        financeMenuVisible && (
+          <div
+            id="finance-submenu"
+            className="ml-3 space-y-1 border-l border-white/10 py-1 pl-3"
+          >
+            <SubmenuLink
+              href="/dashboard/chart-of-accounts/records"
+              label="Accounting Records"
+              active={isAccountingRecordsRoute}
+            />
+          </div>
+        )}
+
+    </div>
+  </SidebarSection>
+)}
 
           {/* ADMINISTRATION: ADMIN / MANAGER ONLY */}
 
@@ -1624,11 +1617,10 @@ export default function DashboardShell({
           {canViewDashboard && (
             <Link
               href="/dashboard"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isActive("/dashboard")
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isActive("/dashboard")
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Dashboard
             </Link>
@@ -1637,11 +1629,10 @@ export default function DashboardShell({
           {canViewInventory && (
             <Link
               href="/dashboard/inventory"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isInventorySectionRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isInventorySectionRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Inventory
             </Link>
@@ -1652,11 +1643,10 @@ export default function DashboardShell({
           {canViewPricing && (
             <Link
               href="/dashboard/pricing/products"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isPricingRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isPricingRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Pricing
             </Link>
@@ -1665,11 +1655,10 @@ export default function DashboardShell({
           {canViewSales && (
             <Link
               href="/dashboard/sales"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isSalesSectionRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isSalesSectionRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Sales
             </Link>
@@ -1678,11 +1667,10 @@ export default function DashboardShell({
           {canViewPurchases && (
             <Link
               href="/dashboard/purchases"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isPurchasesSectionRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isPurchasesSectionRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Purchases
             </Link>
@@ -1691,11 +1679,10 @@ export default function DashboardShell({
           {canViewWarehouses && (
             <Link
               href="/dashboard/warehouses"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isWarehouseMainRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isWarehouseMainRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Warehouse
             </Link>
@@ -1704,11 +1691,10 @@ export default function DashboardShell({
           {canViewWarehouseLocations && (
             <Link
               href="/dashboard/warehouse-locations"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isWarehouseLocationsRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isWarehouseLocationsRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Racks & Bins
             </Link>
@@ -1717,11 +1703,10 @@ export default function DashboardShell({
           {canViewStockAdjustments && (
             <Link
               href="/dashboard/inventory/adjustments"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isStockAdjustmentsRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isStockAdjustmentsRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Adjustments
             </Link>
@@ -1730,11 +1715,10 @@ export default function DashboardShell({
           {canViewChartOfAccounts && (
             <Link
               href="/dashboard/chart-of-accounts"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isChartOfAccountsMainRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isChartOfAccountsMainRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Accounts
             </Link>
@@ -1743,11 +1727,10 @@ export default function DashboardShell({
           {canViewAccountingRecords && (
             <Link
               href="/dashboard/chart-of-accounts/records"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isAccountingRecordsRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isAccountingRecordsRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Accounting Records
             </Link>
@@ -1758,11 +1741,10 @@ export default function DashboardShell({
           {canViewRoles && (
             <Link
               href="/dashboard/roles"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isRolesRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isRolesRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Roles
             </Link>
@@ -1771,11 +1753,10 @@ export default function DashboardShell({
           {canViewUsers && (
             <Link
               href="/dashboard/users"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isUsersRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isUsersRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Users
             </Link>
@@ -1784,11 +1765,10 @@ export default function DashboardShell({
           {canViewAuditLogs && (
             <Link
               href="/dashboard/audit-logs"
-              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${
-                isAuditLogsRoute
+              className={`shrink-0 rounded-lg px-3 py-2 text-center text-[10px] font-semibold ${isAuditLogsRoute
                   ? "bg-blue-50 text-blue-700"
                   : "text-slate-500"
-              }`}
+                }`}
             >
               Audit Logs
             </Link>
