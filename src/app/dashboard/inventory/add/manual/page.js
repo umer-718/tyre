@@ -735,10 +735,10 @@ export default function ManualProductPage() {
 
   // const [existingProductSearch, setExistingProductSearch] = useState("");
   const [existingProducts, setExistingProducts] = useState([]);
-const [selectedExistingProductId, setSelectedExistingProductId] = useState("");
-const [existingProductSearching, setExistingProductSearching] = useState(false);
-const [existingProductSearchError, setExistingProductSearchError] = useState("");
-const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
+  const [selectedExistingProductId, setSelectedExistingProductId] = useState("");
+  const [existingProductSearching, setExistingProductSearching] = useState(false);
+  const [existingProductSearchError, setExistingProductSearchError] = useState("");
+  const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
   const [existingStockQuantity, setExistingStockQuantity] = useState("");
 
   const [locationsLoading, setLocationsLoading] = useState(false);
@@ -929,49 +929,53 @@ const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
   }, []);
 
   async function searchExistingProducts() {
-  if (existingProductSearching || existingProductsLoaded) return;
+    if (existingProductSearching || existingProductsLoaded) return;
 
-  setExistingProductSearching(true);
-  setExistingProductSearchError("");
+    setExistingProductSearching(true);
+    setExistingProductSearchError("");
 
-  try {
-    const response = await fetch(
-      "/api/inventory?status=ACTIVE&limit=10000",
-      { cache: "no-store" }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(
-        data.message || "Unable to load inventory products."
+    try {
+      const response = await fetch(
+        "/api/inventory?status=ACTIVE&limit=10000",
+        { cache: "no-store" }
       );
-    }
 
-    const products = Array.isArray(data.products)
-      ? data.products
-      : [];
+      const data = await response.json();
 
-    setExistingProducts(products);
-    setExistingProductsLoaded(true);
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.message || "Unable to load inventory products."
+        );
+      }
 
-    if (products.length === 0) {
+      const products = Array.isArray(data.products)
+        ? data.products
+        : [];
+
+      setExistingProducts(products);
+      setExistingProductsLoaded(true);
+
+      if (products.length === 0) {
+        setExistingProductSearchError(
+          "No active inventory products were found."
+        );
+      }
+    } catch (err) {
       setExistingProductSearchError(
-        "No active inventory products were found."
+        err.message || "Unable to load inventory products."
       );
+    } finally {
+      setExistingProductSearching(false);
     }
-  } catch (err) {
-    setExistingProductSearchError(
-      err.message || "Unable to load inventory products."
-    );
-  } finally {
-    setExistingProductSearching(false);
   }
-}
- useEffect(() => {
-  if (entryMode === "existing" && !existingProductsLoaded) {
+  useEffect(() => {
+  if (entryMode !== "existing" || existingProductsLoaded) return;
+
+  const timer = setTimeout(() => {
     searchExistingProducts();
-  }
+  }, 0);
+
+  return () => clearTimeout(timer);
 }, [entryMode, existingProductsLoaded]);
   useEffect(() => {
     if (
@@ -982,8 +986,12 @@ const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
       return;
     }
 
-    loadOptions();
-    loadWarehouses();
+    const timer = setTimeout(() => {
+  loadOptions();
+  loadWarehouses();
+}, 0);
+
+return () => clearTimeout(timer);
   }, [
     permissionLoading,
     canViewInventory,
@@ -1653,19 +1661,19 @@ const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
   /* DROPDOWN OPTIONS */
 
   const existingProductOptions = useMemo(
-  () =>
-    existingProducts.map((product) => ({
-      value: String(product.id),
-      label: [
-        product.name || "Unnamed Product",
-        `SKU: ${product.sku || "N/A"}`,
-        `Barcode: ${product.barcode || "N/A"}`,
-        `Brand: ${product.brand || "N/A"}`,
-        `Category: ${product.category || "N/A"}`,
-      ].join(" | "),
-    })),
-  [existingProducts]
-);
+    () =>
+      existingProducts.map((product) => ({
+        value: String(product.id),
+        label: [
+          product.name || "Unnamed Product",
+          `SKU: ${product.sku || "N/A"}`,
+          `Barcode: ${product.barcode || "N/A"}`,
+          `Brand: ${product.brand || "N/A"}`,
+          `Category: ${product.category || "N/A"}`,
+        ].join(" | "),
+      })),
+    [existingProducts]
+  );
 
   const selectedExistingProduct = existingProducts.find(
     (product) =>
@@ -1857,8 +1865,8 @@ const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
               setError("");
             }}
             className={`rounded-lg border px-4 py-3 text-left transition ${entryMode === "new"
-                ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
-                : "border-slate-200 bg-white hover:border-blue-300"
+              ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+              : "border-slate-200 bg-white hover:border-blue-300"
               }`}
           >
             <span className="block text-sm font-bold text-slate-900">
@@ -1877,8 +1885,8 @@ const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
                 setError("");
               }}
               className={`rounded-lg border px-4 py-3 text-left transition ${entryMode === "existing"
-                  ? "border-emerald-500 bg-emerald-50 ring-2 ring-emerald-100"
-                  : "border-slate-200 bg-white hover:border-emerald-300"
+                ? "border-emerald-500 bg-emerald-50 ring-2 ring-emerald-100"
+                : "border-slate-200 bg-white hover:border-emerald-300"
                 }`}
             >
               <span className="block text-sm font-bold text-slate-900">
@@ -2372,125 +2380,125 @@ const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
             className="space-y-5"
           >
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-  <SectionHeading
-    title="Select Existing Product"
-    description="Click the dropdown to view all active inventory products. Search by product name, SKU, barcode, brand or category."
-  />
+              <SectionHeading
+                title="Select Existing Product"
+                description="Click the dropdown to view all active inventory products. Search by product name, SKU, barcode, brand or category."
+              />
 
-  <div className="space-y-4">
-    <Field
-      label="Choose Product"
-      required
-      hint={
-        existingProductSearching
-          ? "Loading inventory products..."
-          : `${existingProducts.length} product(s) available. Click the dropdown and type to search.`
-      }
-    >
-      <SearchableSelect
-        value={selectedExistingProductId}
-        onChange={(value) => {
-          setSelectedExistingProductId(value);
-          setError("");
-        }}
-        options={existingProductOptions}
-        placeholder={
-          existingProductSearching
-            ? "Loading products..."
-            : existingProducts.length > 0
-              ? "Click here to select or search a product"
-              : "No products available"
-        }
-        searchPlaceholder="Search name, SKU, barcode, brand or category..."
-        disabled={existingProductSearching || existingProducts.length === 0}
-      />
-    </Field>
+              <div className="space-y-4">
+                <Field
+                  label="Choose Product"
+                  required
+                  hint={
+                    existingProductSearching
+                      ? "Loading inventory products..."
+                      : `${existingProducts.length} product(s) available. Click the dropdown and type to search.`
+                  }
+                >
+                  <SearchableSelect
+                    value={selectedExistingProductId}
+                    onChange={(value) => {
+                      setSelectedExistingProductId(value);
+                      setError("");
+                    }}
+                    options={existingProductOptions}
+                    placeholder={
+                      existingProductSearching
+                        ? "Loading products..."
+                        : existingProducts.length > 0
+                          ? "Click here to select or search a product"
+                          : "No products available"
+                    }
+                    searchPlaceholder="Search name, SKU, barcode, brand or category..."
+                    disabled={existingProductSearching || existingProducts.length === 0}
+                  />
+                </Field>
 
-    {existingProductSearching && (
-      <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-3 text-xs font-medium text-blue-700">
-        Loading all active inventory products...
-      </div>
-    )}
+                {existingProductSearching && (
+                  <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-3 text-xs font-medium text-blue-700">
+                    Loading all active inventory products...
+                  </div>
+                )}
 
-    {existingProductSearchError && (
-      <div
-        className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-xs text-amber-800 sm:flex-row sm:items-center sm:justify-between"
-        role="status"
-      >
-        <span>{existingProductSearchError}</span>
+                {existingProductSearchError && (
+                  <div
+                    className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-xs text-amber-800 sm:flex-row sm:items-center sm:justify-between"
+                    role="status"
+                  >
+                    <span>{existingProductSearchError}</span>
 
-        <button
-          type="button"
-          onClick={() => {
-            setExistingProductsLoaded(false);
-            setExistingProductSearchError("");
-          }}
-          className="shrink-0 font-bold underline"
-        >
-          Try Again
-        </button>
-      </div>
-    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExistingProductsLoaded(false);
+                        setExistingProductSearchError("");
+                      }}
+                      className="shrink-0 font-bold underline"
+                    >
+                      Try Again
+                    </button>
+                  </div>
+                )}
 
-    {selectedExistingProduct && (
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-              Selected Product
-            </p>
+                {selectedExistingProduct && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                          Selected Product
+                        </p>
 
-            <h3 className="mt-2 text-base font-bold text-slate-900">
-              {selectedExistingProduct.name}
-            </h3>
-          </div>
+                        <h3 className="mt-2 text-base font-bold text-slate-900">
+                          {selectedExistingProduct.name}
+                        </h3>
+                      </div>
 
-          <span className="w-fit rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-[10px] font-bold text-emerald-700">
-            Product Selected
-          </span>
-        </div>
+                      <span className="w-fit rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-[10px] font-bold text-emerald-700">
+                        Product Selected
+                      </span>
+                    </div>
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <div>
-            <p className="text-[10px] font-semibold uppercase text-slate-500">
-              SKU
-            </p>
-            <p className="mt-1 text-xs font-semibold text-slate-800">
-              {selectedExistingProduct.sku || "N/A"}
-            </p>
-          </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase text-slate-500">
+                          SKU
+                        </p>
+                        <p className="mt-1 text-xs font-semibold text-slate-800">
+                          {selectedExistingProduct.sku || "N/A"}
+                        </p>
+                      </div>
 
-          <div>
-            <p className="text-[10px] font-semibold uppercase text-slate-500">
-              Barcode
-            </p>
-            <p className="mt-1 break-all text-xs font-semibold text-slate-800">
-              {selectedExistingProduct.barcode || "Not assigned"}
-            </p>
-          </div>
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase text-slate-500">
+                          Barcode
+                        </p>
+                        <p className="mt-1 break-all text-xs font-semibold text-slate-800">
+                          {selectedExistingProduct.barcode || "Not assigned"}
+                        </p>
+                      </div>
 
-          <div>
-            <p className="text-[10px] font-semibold uppercase text-slate-500">
-              Brand
-            </p>
-            <p className="mt-1 text-xs font-semibold text-slate-800">
-              {selectedExistingProduct.brand || "N/A"}
-            </p>
-          </div>
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase text-slate-500">
+                          Brand
+                        </p>
+                        <p className="mt-1 text-xs font-semibold text-slate-800">
+                          {selectedExistingProduct.brand || "N/A"}
+                        </p>
+                      </div>
 
-          <div>
-            <p className="text-[10px] font-semibold uppercase text-slate-500">
-              Category
-            </p>
-            <p className="mt-1 text-xs font-semibold text-slate-800">
-              {selectedExistingProduct.category || "N/A"}
-            </p>
-          </div>
-        </div>
-      </div>
-    )}
-  </div>
-</section>
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase text-slate-500">
+                          Category
+                        </p>
+                        <p className="mt-1 text-xs font-semibold text-slate-800">
+                          {selectedExistingProduct.category || "N/A"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
 
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
               <SectionHeading

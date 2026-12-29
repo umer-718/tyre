@@ -207,6 +207,7 @@ export default function CustomersPage() {
   // -------------------------------------------------------
 
   const loadCustomers = useCallback(async () => {
+    setLoading(true);
     try {
       const response = await fetch(
         `/api/customers?search=${encodeURIComponent(search)}`,
@@ -232,12 +233,11 @@ export default function CustomersPage() {
     if (permissionsLoading) return;
 
     if (!canView) {
-      setCustomers([]);
-      setLoading(false);
+      
       return;
     }
 
-    setLoading(true);
+    
 
     const timer = setTimeout(() => {
       loadCustomers();

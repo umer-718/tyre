@@ -568,14 +568,21 @@ export default function ProductPricingPage() {
   }).slice(0, 10);
 }, [products, search]);
   useEffect(() => {
-    if (permissionLoading || !canView) return;
+  if (permissionLoading || !canView) return;
 
-    const controller = new AbortController();
+  const controller = new AbortController();
 
-    loadProducts(controller.signal);
+  const timer = setTimeout(() => {
+    if (!controller.signal.aborted) {
+      loadProducts(controller.signal);
+    }
+  }, 0);
 
-    return () => controller.abort();
-  }, [permissionLoading, canView, loadProducts]);
+  return () => {
+    clearTimeout(timer);
+    controller.abort();
+  };
+}, [permissionLoading, canView, loadProducts]);
 
   // ---------------------------------------------------------
   // INDEX HISTORY DATA ONCE

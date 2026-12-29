@@ -366,10 +366,8 @@ export default function AddVendorPage() {
     if (permissionsLoading) return;
 
     if (!canView) {
-      setVendors([]);
-      setLoading(false);
-      return;
-    }
+  return;
+}
 
     const timer = setTimeout(() => {
       loadVendors();

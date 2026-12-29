@@ -616,10 +616,14 @@ export default function PurchaseReturnsReportPage() {
   ]);
 
   useEffect(() => {
-    if (permissionsLoaded && canView) {
-      loadReturns();
-    }
-  }, [permissionsLoaded, canView, loadReturns]);
+  if (!permissionsLoaded || !canView) return;
+
+  const timer = setTimeout(() => {
+    loadReturns();
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [permissionsLoaded, canView, loadReturns]);
 
   // -------------------------------------------------------
   // OPEN RETURN DETAILS

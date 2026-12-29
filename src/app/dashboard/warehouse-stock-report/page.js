@@ -641,8 +641,12 @@ export default function WarehouseStockReportPage() {
   }, [warehouseId, appliedSearch]);
 
   useEffect(() => {
+  const timer = setTimeout(() => {
     loadReport();
-  }, [loadReport]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [loadReport]);
 
   /* =====================================================
      SELECT PRODUCT FROM DROPDOWN

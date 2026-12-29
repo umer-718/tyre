@@ -837,14 +837,18 @@ export default function PurchasesPage() {
   }, []);
 
   useEffect(() => {
+  const timer = setTimeout(() => {
     load();
-  }, [load]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [load]);
 
   useEffect(() => {
-    if (!form.warehouseId) {
-      setRackOptions([]);
-      return;
-    }
+  if (!form.warehouseId) {
+    return;
+  }
+
 
     let cancelled = false;
     const warehouseId = form.warehouseId;

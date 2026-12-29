@@ -775,9 +775,14 @@ function InventoryProductContent() {
   }, []);
 
   useEffect(() => {
-    if (permissionLoading || !canViewInventory) return;
+  if (permissionLoading || !canViewInventory) return;
+
+  const timer = setTimeout(() => {
     loadProduct();
-  }, [permissionLoading, canViewInventory, loadProduct]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [permissionLoading, canViewInventory, loadProduct]);
 
   useEffect(() => {
     if (permissionLoading || !requestedEdit) return;
@@ -788,9 +793,14 @@ function InventoryProductContent() {
   }, [permissionLoading, requestedEdit, canEdit, id, router]);
 
   useEffect(() => {
-    if (!selectedWarehouseId || !managementModal) return;
+  if (!selectedWarehouseId || !managementModal) return;
+
+  const timer = setTimeout(() => {
     loadLocations(selectedWarehouseId);
-  }, [selectedWarehouseId, managementModal, loadLocations]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [selectedWarehouseId, managementModal, loadLocations]);
 
   function updateField(name, value) {
     setForm((current) => ({

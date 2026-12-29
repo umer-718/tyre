@@ -229,15 +229,16 @@ export default function PurchaseInvoiceReportPage() {
   }, [canView, search, from, to, status, paymentStatus, page]);
 
   useEffect(() => {
-    if (!permissionsLoaded) return;
+  if (!canView) {
+    return;
+  }
 
-    if (canView) {
-      loadInvoices();
-    } else {
-      setInvoices([]);
-      setLoading(false);
-    }
-  }, [permissionsLoaded, canView, loadInvoices]);
+  const timer = setTimeout(() => {
+    loadInvoices();
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [canView, loadInvoices]);
 
   /* =======================================================
      OPEN INVOICE DETAILS
@@ -855,16 +856,17 @@ export default function PurchaseInvoiceReportPage() {
   ======================================================= */
 
   if (!canView) {
-    return (
-      <main className="min-h-screen bg-gray-50 p-4 text-gray-900 md:p-6">
-        <div className="mx-auto max-w-[1600px]">
-          <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
-            You do not have permission to view the Purchase Invoice Report.
-          </div>
-        </div>
-      </main>
-    );
-  }
+  return (
+    <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-center">
+      <h2 className="text-lg font-semibold text-red-700">
+        Access Denied
+      </h2>
+      <p className="mt-2 text-sm text-red-600">
+        You do not have permission to view purchase invoices.
+      </p>
+    </div>
+  );
+}
 
   /* =======================================================
      MAIN PAGE

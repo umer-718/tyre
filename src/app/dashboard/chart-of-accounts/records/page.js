@@ -715,12 +715,16 @@ export default function AccountingRecordsPage() {
   );
 
   useEffect(() => {
-    const controller = new AbortController();
+  const controller = new AbortController();
 
-    loadRecords(controller.signal);
+  Promise.resolve().then(() => {
+    if (!controller.signal.aborted) {
+      loadRecords(controller.signal);
+    }
+  });
 
-    return () => controller.abort();
-  }, [loadRecords]);
+  return () => controller.abort();
+}, [loadRecords]);
 
   /* =========================================================
      ESCAPE KEY FOR MODALS

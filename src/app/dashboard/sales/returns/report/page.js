@@ -326,15 +326,14 @@ export default function SalesReturnsReportPage() {
   }, [canViewSales, search, fromDate, toDate, status, page, limit]);
 
   useEffect(() => {
-    if (permissionsLoading) return;
+  if (permissionsLoading || !canViewSales) return;
 
-    if (!canViewSales) {
-      setLoading(false);
-      return;
-    }
-
+  const timer = setTimeout(() => {
     loadReport();
-  }, [permissionsLoading, canViewSales, loadReport]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [permissionsLoading, canViewSales, loadReport]);
 
   /* =======================================================
      OPEN RETURN DETAILS
@@ -898,11 +897,10 @@ export default function SalesReturnsReportPage() {
                   key={value}
                   type="button"
                   onClick={() => applyPreset(value)}
-                  className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
-                    preset === value
+                  className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${preset === value
                       ? "border-slate-900 bg-slate-900 text-white"
                       : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-                  }`}
+                    }`}
                 >
                   {label}
                 </button>

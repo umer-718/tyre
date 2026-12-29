@@ -371,14 +371,18 @@ export default function SalesInvoicesReportPage() {
   ]);
 
   useEffect(() => {
-    if (permissionsLoading || !canViewSales) return;
+  if (permissionsLoading || !canViewSales) return;
 
+  const timer = setTimeout(() => {
     loadReport();
-  }, [
-    permissionsLoading,
-    canViewSales,
-    loadReport,
-  ]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [
+  permissionsLoading,
+  canViewSales,
+  loadReport,
+]);
 
   /* =======================================================
      FILTER ACTIONS

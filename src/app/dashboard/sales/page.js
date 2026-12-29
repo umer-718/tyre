@@ -705,8 +705,12 @@ export default function SalesPage() {
   }, []);
 
   useEffect(() => {
+  const timer = setTimeout(() => {
     loadChartAccounts();
-  }, [loadChartAccounts]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [loadChartAccounts]);
 
   /* =======================================================
      LOAD MAIN DATA
@@ -804,8 +808,12 @@ export default function SalesPage() {
   }, []);
 
   useEffect(() => {
+  const timer = setTimeout(() => {
     loadData();
-  }, [loadData]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [loadData]);
 
   /* =======================================================
      LOAD PRODUCT STOCK AND SALES HISTORY
@@ -891,34 +899,37 @@ export default function SalesPage() {
     []
   );
 
-  useEffect(() => {
-    if (!selectedProductId) {
+    useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!selectedProductId) {
+        loadSalesData("");
+        return;
+      }
+
       setSelectedBinId("");
-      loadSalesData("");
-      return;
-    }
+      setSelectedCustomerId("");
+      setManualCustomer(false);
 
-    setSelectedBinId("");
-    setSelectedCustomerId("");
-    setManualCustomer(false);
+      setCustomerName("");
+      setCustomerPhone("");
+      setCustomerEmail("");
+      setCustomerError("");
+      setCustomerSuccess("");
 
-    setCustomerName("");
-    setCustomerPhone("");
-    setCustomerEmail("");
-    setCustomerError("");
-    setCustomerSuccess("");
+      setQuantity("1");
+      setDiscount("0");
+      setNotes("");
 
-    setQuantity("1");
-    setDiscount("0");
-    setNotes("");
+      setSuccess("");
+      setSalesError("");
+      setSelectedInvoice(null);
 
-    setSuccess("");
-    setSalesError("");
-    setSelectedInvoice(null);
+      setUnitPrice("");
 
-    setUnitPrice("");
+      loadSalesData(selectedProductId);
+    }, 0);
 
-    loadSalesData(selectedProductId);
+    return () => clearTimeout(timer);
   }, [selectedProductId, products, loadSalesData]);
 
   /* =======================================================
@@ -1296,14 +1307,22 @@ export default function SalesPage() {
     }
   }
 
-  useEffect(() => {
-    setPopupRacks([]);
-    loadRacks(rackForm.warehouseId, "popup");
+    useEffect(() => {
+    const timer = setTimeout(() => {
+      setPopupRacks([]);
+      loadRacks(rackForm.warehouseId, "popup");
+    }, 0);
+
+    return () => clearTimeout(timer);
   }, [rackForm.warehouseId]);
 
   useEffect(() => {
-    setStockRacks([]);
-    loadRacks(stockForm.warehouseId, "stock");
+    const timer = setTimeout(() => {
+      setStockRacks([]);
+      loadRacks(stockForm.warehouseId, "stock");
+    }, 0);
+
+    return () => clearTimeout(timer);
   }, [stockForm.warehouseId]);
 
   /* =======================================================

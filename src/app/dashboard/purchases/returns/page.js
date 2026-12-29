@@ -140,10 +140,14 @@ export default function PurchaseReturnsPage() {
   );
 
   useEffect(() => {
-    if (permissionsLoaded && canView) {
-      loadInvoices("");
-    }
-  }, [permissionsLoaded, canView, loadInvoices]);
+  if (!permissionsLoaded || !canView) return;
+
+  const timer = setTimeout(() => {
+    loadInvoices("");
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [permissionsLoaded, canView, loadInvoices]);
 
   // =========================================================
   // SELECT INVOICE / START RETURN
