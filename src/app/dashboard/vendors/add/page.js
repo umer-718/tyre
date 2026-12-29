@@ -1020,7 +1020,7 @@ export default function AddVendorPage() {
                 onClick={openImport}
                 className={secondaryButton}
               >
-                Import Excel
+                Import Suppliers
               </button>
 
               <button
