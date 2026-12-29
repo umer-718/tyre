@@ -35,6 +35,16 @@ const emptyItem = {
   taxAmount: "0",
 };
 
+function getProductBarcode(product) {
+  return (
+    product?.barcode ||
+    product?.bar_code ||
+    product?.ean ||
+    product?.upc ||
+    "—"
+  );
+}
+
 // Built fresh for every new or reset form, so the number is never reused.
 const createEmptyForm = () => ({
   invoiceNumber: `PUR-${Date.now()}`,
@@ -495,16 +505,34 @@ function ProductSelector({ products, value, onChange }) {
       </div>
 
       {selected && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-          <p className="text-sm font-semibold text-emerald-900">
-            {selected.name}
-          </p>
-          <p className="mt-1 text-xs text-emerald-700">
-            SKU: {selected.sku || "—"}
-            {selected.brand ? ` · ${selected.brand}` : ""}
-          </p>
-        </div>
-      )}
+  <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+    <p className="text-sm font-semibold text-emerald-900">
+      {selected.name}
+    </p>
+
+    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+      <div>
+        <p className="text-xs text-emerald-700">SKU</p>
+        <p className="text-sm font-semibold text-emerald-900">
+          {selected.sku || "—"}
+        </p>
+      </div>
+
+      <div>
+        <p className="text-xs text-emerald-700">Barcode</p>
+        <p className="text-sm font-semibold text-emerald-900">
+          {getProductBarcode(selected)}
+        </p>
+      </div>
+    </div>
+
+    {selected.brand && (
+      <p className="mt-2 text-xs text-emerald-700">
+        Brand: {selected.brand}
+      </p>
+    )}
+  </div>
+)}
     </div>
   );
 }
@@ -2036,13 +2064,21 @@ export default function PurchasesPage() {
                         </div>
 
                         {product && (
-                          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
-                            <p className="text-xs text-emerald-700">Selected product</p>
-                            <p className="mt-1 text-sm font-semibold text-emerald-900">
-                              {product.sku} — {product.name}
-                            </p>
-                          </div>
-                        )}
+  <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3">
+    <p className="text-xs text-emerald-700">Selected product</p>
+
+    <p className="mt-1 text-sm font-semibold text-emerald-900">
+      {product.sku || "No SKU"} — {product.name}
+    </p>
+
+    <div className="mt-2">
+      <p className="text-xs text-emerald-700">Barcode</p>
+      <p className="text-sm font-bold text-emerald-900">
+        {getProductBarcode(product)}
+      </p>
+    </div>
+  </div>
+)}
 
                         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                           <Field label="Quantity" hint="Whole numbers only">

@@ -59,6 +59,9 @@ const inputClass =
 const buttonClass =
   "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50";
 
+const primaryButtonClass =
+  "rounded-lg bg-black px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50";
+
 const settlementLabels = {
   SUPPLIER_CREDIT: "Supplier Credit",
   PAYABLE_ADJUSTMENT: "Payable Adjustment",
@@ -83,8 +86,9 @@ function StatusBadge({ value }) {
 
   return (
     <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${styles[value] || "bg-gray-100 text-gray-700"
-        }`}
+      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+        styles[value] || "bg-gray-100 text-gray-700"
+      }`}
     >
       {settlementLabels[value] || value || "—"}
     </span>
@@ -100,6 +104,338 @@ function Info({ label, value }) {
       </p>
     </div>
   );
+}
+
+// Escapes all values inserted into the printable HTML.
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
+}
+
+function createReturnHTML(record, items) {
+  const currency = record.currency || "USD";
+
+  const itemRows = items.map((item) => `
+    <tr>
+      <td>${escapeHTML(item.sku || "—")}</td>
+      <td class="barcode">${escapeHTML(item.barcode || "—")}</td>
+      <td>${escapeHTML(item.product_name || "—")}</td>
+      <td>${escapeHTML(item.warehouse_name || record.warehouse_name || "—")}</td>
+      <td>${escapeHTML(item.rack_code || "—")} / ${escapeHTML(item.bin_code || "—")}</td>
+      <td class="right">${Number(item.quantity || 0)}</td>
+      <td class="right">${escapeHTML(money(item.unit_cost, currency))}</td>
+      <td class="right">${escapeHTML(money(item.line_total, currency))}</td>
+    </tr>
+  `).join("");
+
+  const totalQuantity = items.reduce(
+    (total, item) => total + Number(item.quantity || 0),
+    0
+  );
+
+  return `
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <title>Purchase Return ${escapeHTML(record.return_number)}</title>
+
+      <style>
+        * {
+          box-sizing: border-box;
+        }
+
+        body {
+          font-family: Arial, Helvetica, sans-serif;
+          color: #111827;
+          background: #fff;
+          margin: 0;
+          padding: 28px;
+          font-size: 13px;
+        }
+
+        .document {
+          width: 100%;
+          max-width: 1100px;
+          margin: auto;
+        }
+
+        .header {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          gap: 20px;
+          padding-bottom: 18px;
+          border-bottom: 2px solid #111827;
+        }
+
+        h1 {
+          font-size: 25px;
+          margin: 0 0 6px;
+        }
+
+        .muted {
+          color: #6b7280;
+          font-size: 12px;
+        }
+
+        .return-number {
+          text-align: right;
+          font-size: 14px;
+          font-weight: bold;
+        }
+
+        .meta {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 16px;
+          margin: 24px 0;
+          padding: 18px;
+          background: #f9fafb;
+          border: 1px solid #e5e7eb;
+          border-radius: 8px;
+        }
+
+        .meta-label {
+          color: #6b7280;
+          font-size: 11px;
+          margin-bottom: 5px;
+        }
+
+        .meta-value {
+          font-size: 13px;
+          font-weight: bold;
+          overflow-wrap: anywhere;
+        }
+
+        h3 {
+          font-size: 16px;
+          margin: 24px 0 12px;
+        }
+
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          margin: 12px 0;
+          font-size: 11px;
+        }
+
+        th, td {
+          border: 1px solid #d1d5db;
+          padding: 9px 7px;
+          text-align: left;
+          vertical-align: top;
+        }
+
+        th {
+          background: #f3f4f6;
+          font-weight: bold;
+        }
+
+        .right {
+          text-align: right;
+          white-space: nowrap;
+        }
+
+        .barcode {
+          font-family: monospace;
+          overflow-wrap: anywhere;
+        }
+
+        .totals {
+          width: 350px;
+          max-width: 100%;
+          margin-left: auto;
+          margin-top: 18px;
+        }
+
+        .totals td {
+          font-size: 13px;
+          padding: 12px;
+        }
+
+        .notes {
+          border: 1px solid #e5e7eb;
+          border-radius: 8px;
+          padding: 14px;
+          min-height: 55px;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+
+        .footer {
+          margin-top: 45px;
+          padding-top: 12px;
+          border-top: 1px solid #d1d5db;
+          color: #6b7280;
+          font-size: 11px;
+          text-align: center;
+        }
+
+        @media print {
+          body {
+            padding: 0;
+          }
+
+          .document {
+            max-width: none;
+          }
+
+          thead {
+            display: table-header-group;
+          }
+
+          tr {
+            page-break-inside: avoid;
+          }
+
+          .meta, .notes {
+            break-inside: avoid;
+          }
+        }
+
+        @media (max-width: 700px) {
+          body {
+            padding: 12px;
+          }
+
+          .meta {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+
+          .header {
+            flex-direction: column;
+          }
+
+          .return-number {
+            text-align: left;
+          }
+        }
+      </style>
+    </head>
+
+    <body>
+      <div class="document">
+
+        <div class="header">
+          <div>
+            <h1>Purchase Return</h1>
+            <div class="muted">Purchase return document</div>
+          </div>
+
+          <div class="return-number">
+            ${escapeHTML(record.return_number)}
+            <div class="muted" style="margin-top:6px">
+              ${escapeHTML(dateText(record.return_date))}
+            </div>
+          </div>
+        </div>
+
+        <div class="meta">
+          <div>
+            <div class="meta-label">Supplier</div>
+            <div class="meta-value">${escapeHTML(record.supplier_name)}</div>
+          </div>
+
+          <div>
+            <div class="meta-label">Original Purchase Invoice</div>
+            <div class="meta-value">${escapeHTML(record.invoice_number)}</div>
+          </div>
+
+          <div>
+            <div class="meta-label">Supplier Invoice</div>
+            <div class="meta-value">${escapeHTML(record.supplier_invoice_number || "—")}</div>
+          </div>
+
+          <div>
+            <div class="meta-label">Return Date</div>
+            <div class="meta-value">${escapeHTML(dateText(record.return_date))}</div>
+          </div>
+
+          <div>
+            <div class="meta-label">Warehouse</div>
+            <div class="meta-value">${escapeHTML(record.warehouse_name)}</div>
+          </div>
+
+          <div>
+            <div class="meta-label">Reason</div>
+            <div class="meta-value">${escapeHTML(reasonLabels[record.reason] || record.reason || "—")}</div>
+          </div>
+
+          <div>
+            <div class="meta-label">Settlement</div>
+            <div class="meta-value">${escapeHTML(settlementLabels[record.settlement] || record.settlement || "—")}</div>
+          </div>
+
+          <div>
+            <div class="meta-label">Original Purchase Date</div>
+            <div class="meta-value">${escapeHTML(dateText(record.purchase_date))}</div>
+          </div>
+        </div>
+
+        <h3>Returned Products</h3>
+
+        <table>
+          <thead>
+            <tr>
+              <th>SKU</th>
+              <th>Barcode</th>
+              <th>Product</th>
+              <th>Warehouse</th>
+              <th>Rack / Bin</th>
+              <th class="right">Quantity</th>
+              <th class="right">Unit Cost</th>
+              <th class="right">Line Total</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            ${itemRows || `
+              <tr>
+                <td colspan="8" style="text-align:center">
+                  No returned products found.
+                </td>
+              </tr>
+            `}
+          </tbody>
+        </table>
+
+        <table class="totals">
+          <tbody>
+            <tr>
+              <td>Total Returned Quantity</td>
+              <td class="right">${totalQuantity}</td>
+            </tr>
+
+            <tr>
+              <td><strong>Total Return Value</strong></td>
+              <td class="right">
+                <strong>${escapeHTML(money(record.total_amount, currency))}</strong>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Return Notes</h3>
+
+        <div class="notes">
+          ${escapeHTML(record.notes || "No notes recorded.")}
+        </div>
+
+        <div class="footer">
+          Purchase Returns Report
+        </div>
+
+      </div>
+    </body>
+    </html>
+  `;
 }
 
 export default function PurchaseReturnsReportPage() {
@@ -138,10 +474,11 @@ export default function PurchaseReturnsReportPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
 
-  const [notice, setNotice] = useState("");
+  // Preview popup state
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   // -------------------------------------------------------
-  // PURCHASE PERMISSIONS
+  // PERMISSIONS
   // -------------------------------------------------------
 
   const can = useCallback(
@@ -157,7 +494,6 @@ export default function PurchaseReturnsReportPage() {
   const canView = can("view");
   const canCreate = can("create");
 
-  // Load current user's permissions first.
   useEffect(() => {
     let active = true;
 
@@ -166,10 +502,9 @@ export default function PurchaseReturnsReportPage() {
       setPermissionError("");
 
       try {
-        const response = await fetch(
-          "/api/permissions/current",
-          { cache: "no-store" }
-        );
+        const response = await fetch("/api/permissions/current", {
+          cache: "no-store",
+        });
 
         const data = await response.json();
 
@@ -208,7 +543,7 @@ export default function PurchaseReturnsReportPage() {
   }, []);
 
   // -------------------------------------------------------
-  // LOAD PURCHASE RETURNS
+  // LOAD REPORT
   // -------------------------------------------------------
 
   const loadReturns = useCallback(async () => {
@@ -287,11 +622,13 @@ export default function PurchaseReturnsReportPage() {
   }, [permissionsLoaded, canView, loadReturns]);
 
   // -------------------------------------------------------
-  // VIEW RETURN DETAILS
+  // OPEN RETURN DETAILS
   // -------------------------------------------------------
 
   const openReturn = async (returnRecord) => {
     if (!canView) return;
+
+    setPreviewOpen(false);
 
     setSelected({
       summary: returnRecord,
@@ -332,13 +669,18 @@ export default function PurchaseReturnsReportPage() {
     }
   };
 
+  const closeDetails = () => {
+    setPreviewOpen(false);
+    setSelected(null);
+    setDetailError("");
+  };
+
   // -------------------------------------------------------
   // DATE PRESETS
   // -------------------------------------------------------
 
   const applyPreset = (preset) => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
+    const currentYear = new Date().getFullYear();
 
     if (preset === "TODAY") {
       setFrom(today());
@@ -392,119 +734,8 @@ export default function PurchaseReturnsReportPage() {
   };
 
   // -------------------------------------------------------
-  // PRINT PURCHASE RETURN
+  // SELECTED RETURN DATA
   // -------------------------------------------------------
-
-  const printReturn = () => {
-    if (!canView || !selected?.details?.return) return;
-
-    const record = selected.details.return;
-    const items = selected.details.items || [];
-
-    const escapeHTML = (value) =>
-      String(value ?? "").replace(/[&<>"']/g, (char) => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;",
-      })[char]);
-
-    const itemRows = items.map((item) => `
-      <tr>
-        <td>${escapeHTML(item.sku)}</td>
-        <td>${escapeHTML(item.barcode)}</td>
-        <td>${escapeHTML(item.product_name)}</td>
-        <td>${escapeHTML(item.rack_code || "—")} / ${escapeHTML(item.bin_code || "—")}</td>
-        <td class="right">${Number(item.quantity || 0)}</td>
-        <td class="right">${escapeHTML(money(item.unit_cost, record.currency))}</td>
-        <td class="right">${escapeHTML(money(item.line_total, record.currency))}</td>
-      </tr>
-    `).join("");
-
-    const printWindow = window.open(
-      "",
-      "_blank",
-      "width=1000,height=800"
-    );
-
-    if (!printWindow) {
-      setNotice("Please allow pop-ups to print the purchase return.");
-      return;
-    }
-
-    printWindow.document.write(`
-      <!doctype html>
-      <html>
-      <head>
-        <title>Purchase Return ${escapeHTML(record.return_number)}</title>
-        <style>
-          body{font-family:Arial,sans-serif;color:#111;padding:28px}
-          h1{font-size:24px;margin-bottom:4px}
-          h3{margin-top:26px}
-          .muted{color:#555;font-size:12px}
-          .meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:22px 0}
-          .meta div{font-size:13px}
-          table{width:100%;border-collapse:collapse;margin:14px 0;font-size:12px}
-          th,td{border:1px solid #ddd;padding:9px;text-align:left}
-          th{background:#f3f3f3}
-          .right{text-align:right}
-          .total{margin-left:auto;width:320px}
-          @media print{button{display:none}}
-        </style>
-      </head>
-      <body>
-        <h1>Purchase Return</h1>
-        <div class="muted">
-          Return: ${escapeHTML(record.return_number)}
-        </div>
-
-        <div class="meta">
-          <div><b>Supplier:</b> ${escapeHTML(record.supplier_name)}</div>
-          <div><b>Original Invoice:</b> ${escapeHTML(record.invoice_number)}</div>
-          <div><b>Supplier Invoice:</b> ${escapeHTML(record.supplier_invoice_number || "—")}</div>
-          <div><b>Return Date:</b> ${escapeHTML(dateText(record.return_date))}</div>
-          <div><b>Warehouse:</b> ${escapeHTML(record.warehouse_name)}</div>
-          <div><b>Reason:</b> ${escapeHTML(reasonLabels[record.reason] || record.reason)}</div>
-          <div><b>Settlement:</b> ${escapeHTML(settlementLabels[record.settlement] || record.settlement)}</div>
-          <div><b>Original Purchase Date:</b> ${escapeHTML(dateText(record.purchase_date))}</div>
-        </div>
-
-        <h3>Returned Products</h3>
-
-        <table>
-          <thead>
-            <tr>
-              <th>SKU</th>
-              <th>Barcode</th>
-              <th>Product</th>
-              <th>Rack / Bin</th>
-              <th>Quantity</th>
-              <th>Unit Cost</th>
-              <th>Line Total</th>
-            </tr>
-          </thead>
-          <tbody>${itemRows}</tbody>
-        </table>
-
-        <table class="total">
-          <tr>
-            <td><b>Total Return Value</b></td>
-            <td class="right"><b>${escapeHTML(money(record.total_amount, record.currency))}</b></td>
-          </tr>
-        </table>
-
-        <h3>Notes</h3>
-        <p>${escapeHTML(record.notes || "No notes recorded.")}</p>
-
-        <script>window.onload=()=>window.print();</script>
-      </body>
-      </html>
-    `);
-
-    printWindow.document.close();
-    setNotice("");
-  };
 
   const selectedRecord = selected?.details?.return;
   const selectedItems = selected?.details?.items || [];
@@ -517,6 +748,63 @@ export default function PurchaseReturnsReportPage() {
       ),
     [selectedItems]
   );
+
+  // Generate printable preview HTML.
+  const previewHTML = useMemo(() => {
+    if (!selectedRecord) return "";
+
+    return createReturnHTML(selectedRecord, selectedItems);
+  }, [selectedRecord, selectedItems]);
+
+  // -------------------------------------------------------
+  // PRINT / SAVE PDF WITHOUT OPENING A NEW TAB
+  // -------------------------------------------------------
+
+  const printPreview = () => {
+    if (!previewHTML) return;
+
+    const iframe = document.getElementById(
+      "purchase-return-print-frame"
+    );
+
+    if (!iframe) {
+      alert("Unable to prepare the print preview.");
+      return;
+    }
+
+    const printDocument =
+      iframe.contentDocument || iframe.contentWindow?.document;
+
+    if (!printDocument) {
+      alert("Unable to prepare the print document.");
+      return;
+    }
+
+    printDocument.open();
+    printDocument.write(previewHTML);
+    printDocument.close();
+
+    // Wait until the iframe document is ready before printing.
+    const printFrame = iframe.contentWindow;
+
+    if (!printFrame) {
+      alert("Unable to open the print dialog.");
+      return;
+    }
+
+    const runPrint = () => {
+      printFrame.focus();
+      printFrame.print();
+    };
+
+    if (printDocument.readyState === "complete") {
+      setTimeout(runPrint, 250);
+    } else {
+      iframe.onload = () => {
+        setTimeout(runPrint, 250);
+      };
+    }
+  };
 
   // -------------------------------------------------------
   // PERMISSION LOADING
@@ -559,10 +847,6 @@ export default function PurchaseReturnsReportPage() {
       </main>
     );
   }
-
-  // -------------------------------------------------------
-  // VIEW PERMISSION DENIED
-  // -------------------------------------------------------
 
   if (!canView) {
     return (
@@ -608,14 +892,14 @@ export default function PurchaseReturnsReportPage() {
             </h1>
 
             <p className="mt-1 text-sm text-gray-500">
-              Search, review and print supplier purchase return records.
+              Search, review and preview supplier purchase return records.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/dashboard/purchases/returns"
-              className="inline-flex items-center justify-center rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-800"
+              className={primaryButtonClass}
             >
               Back to Purchase Returns
             </Link>
@@ -623,19 +907,13 @@ export default function PurchaseReturnsReportPage() {
             {canCreate && (
               <Link
                 href="/dashboard/purchases/returns"
-                className="inline-flex items-center justify-center rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-800"
+                className={primaryButtonClass}
               >
                 + New Return
               </Link>
             )}
           </div>
         </header>
-
-        {notice && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            {notice}
-          </div>
-        )}
 
         {/* Search and filters */}
         <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
@@ -650,10 +928,7 @@ export default function PurchaseReturnsReportPage() {
               className={`${inputClass} flex-1`}
             />
 
-            <button
-              type="submit"
-              className="rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-gray-800"
-            >
+            <button type="submit" className={primaryButtonClass}>
               Search
             </button>
 
@@ -667,8 +942,8 @@ export default function PurchaseReturnsReportPage() {
           </form>
 
           <p className="mt-2 text-xs text-gray-500">
-            You can search using a product barcode, SKU, product name,
-            supplier name, purchase invoice or return number.
+            Search using a product barcode, SKU, product name, supplier name,
+            purchase invoice or return number.
           </p>
 
           {/* Date presets */}
@@ -696,7 +971,7 @@ export default function PurchaseReturnsReportPage() {
             ))}
           </div>
 
-          {/* Calendar and settlement filters */}
+          {/* Date and settlement filters */}
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="text-xs font-semibold text-gray-600">
               From date
@@ -745,12 +1020,34 @@ export default function PurchaseReturnsReportPage() {
           </div>
         </section>
 
+        {/* Summary cards */}
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-sm text-gray-500">Total returns</p>
+            <p className="mt-2 text-2xl font-bold">
+              {Number(summary.total_returns || 0).toLocaleString()}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-sm text-gray-500">Total returned quantity</p>
+            <p className="mt-2 text-2xl font-bold">
+              {Number(summary.total_quantity || 0).toLocaleString()}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-sm text-gray-500">Total return value</p>
+            <p className="mt-2 text-2xl font-bold">
+              {money(summary.total_return_value)}
+            </p>
+          </div>
+        </section>
+
         {/* Report table */}
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3">
-            <h2 className="font-semibold">
-              Purchase returns
-            </h2>
+            <h2 className="font-semibold">Purchase returns</h2>
 
             <span className="text-sm text-gray-500">
               {Number(pagination.total || 0).toLocaleString()} return(s) found
@@ -777,34 +1074,38 @@ export default function PurchaseReturnsReportPage() {
                   <th className="px-4 py-3 text-right">Quantity</th>
                   <th className="px-4 py-3 text-right">Return value</th>
                   <th className="px-4 py-3">Settlement</th>
-                  <th className="px-4 py-3">Action</th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
                   <tr>
-                    <td colSpan="11" className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan="10" className="px-4 py-12 text-center text-gray-500">
                       Loading purchase returns...
                     </td>
                   </tr>
                 ) : returns.length === 0 ? (
                   <tr>
-                    <td colSpan="11" className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan="10" className="px-4 py-12 text-center text-gray-500">
                       No purchase returns found for these filters.
                     </td>
                   </tr>
                 ) : (
                   returns.map((record) => (
                     <tr key={record.id} className="hover:bg-gray-50">
-                      <td className="whitespace-nowrap px-4 py-3 font-semibold">
-                        {record.return_number}
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => openReturn(record)}
+                          className="font-semibold text-blue-700 hover:underline"
+                          title="View purchase return details"
+                        >
+                          {record.return_number}
+                        </button>
                       </td>
 
-                      <td className="px-4 py-3">
-                        <div className="font-medium">
-                          {record.supplier_name}
-                        </div>
+                      <td className="px-4 py-3 font-medium">
+                        {record.supplier_name || "—"}
                       </td>
 
                       <td className="whitespace-nowrap px-4 py-3">
@@ -837,16 +1138,6 @@ export default function PurchaseReturnsReportPage() {
 
                       <td className="px-4 py-3">
                         <StatusBadge value={record.settlement} />
-                      </td>
-
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => openReturn(record)}
-                          className="font-semibold text-blue-700 hover:underline"
-                        >
-                          View
-                        </button>
                       </td>
                     </tr>
                   ))
@@ -888,13 +1179,15 @@ export default function PurchaseReturnsReportPage() {
         </section>
       </div>
 
-      {/* Return details popup */}
+      {/* ---------------------------------------------------
+          RETURN DETAILS POPUP
+      --------------------------------------------------- */}
       {selected && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 md:p-6"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
-              setSelected(null);
+              closeDetails();
             }
           }}
         >
@@ -914,7 +1207,7 @@ export default function PurchaseReturnsReportPage() {
 
               <button
                 type="button"
-                onClick={() => setSelected(null)}
+                onClick={closeDetails}
                 className={buttonClass}
               >
                 Close
@@ -981,7 +1274,6 @@ export default function PurchaseReturnsReportPage() {
                       <p className="text-xs text-gray-500">
                         Settlement method
                       </p>
-
                       <div className="mt-1">
                         <StatusBadge value={selectedRecord.settlement} />
                       </div>
@@ -1016,7 +1308,7 @@ export default function PurchaseReturnsReportPage() {
                     </h3>
 
                     <div className="overflow-x-auto rounded-xl border border-gray-200">
-                      <table className="min-w-[1050px] w-full text-sm">
+                      <table className="min-w-[1100px] w-full text-sm">
                         <thead className="bg-gray-100 text-xs uppercase text-gray-600">
                           <tr>
                             <th className="px-3 py-3 text-left">SKU</th>
@@ -1044,12 +1336,12 @@ export default function PurchaseReturnsReportPage() {
                                   {item.sku || "—"}
                                 </td>
 
-                                <td className="px-3 py-3 font-mono text-xs">
+                                <td className="px-3 py-3 font-mono text-xs font-semibold">
                                   {item.barcode || "—"}
                                 </td>
 
                                 <td className="px-3 py-3 font-medium">
-                                  {item.product_name}
+                                  {item.product_name || "—"}
                                 </td>
 
                                 <td className="px-3 py-3">
@@ -1087,7 +1379,7 @@ export default function PurchaseReturnsReportPage() {
                     </div>
                   </div>
 
-                  {/* Return summary and notes */}
+                  {/* Summary and notes */}
                   <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
                     <div className="rounded-xl border border-gray-200 p-4">
                       <h3 className="mb-3 font-semibold">
@@ -1095,30 +1387,21 @@ export default function PurchaseReturnsReportPage() {
                       </h3>
 
                       <div className="flex justify-between gap-3 border-b border-gray-100 py-3 text-sm">
-                        <span className="text-gray-600">
-                          Total items
-                        </span>
-
+                        <span className="text-gray-600">Total items</span>
                         <span className="font-medium">
                           {selectedItems.length}
                         </span>
                       </div>
 
                       <div className="flex justify-between gap-3 border-b border-gray-100 py-3 text-sm">
-                        <span className="text-gray-600">
-                          Total quantity
-                        </span>
-
+                        <span className="text-gray-600">Total quantity</span>
                         <span className="font-medium">
                           {selectedQuantity}
                         </span>
                       </div>
 
                       <div className="flex justify-between gap-3 py-3 text-sm">
-                        <span className="font-bold">
-                          Total return value
-                        </span>
-
+                        <span className="font-bold">Total return value</span>
                         <span className="font-bold">
                           {money(
                             selectedRecord.total_amount,
@@ -1129,9 +1412,7 @@ export default function PurchaseReturnsReportPage() {
                     </div>
 
                     <div className="rounded-xl border border-gray-200 p-4">
-                      <h3 className="mb-3 font-semibold">
-                        Return notes
-                      </h3>
+                      <h3 className="mb-3 font-semibold">Return notes</h3>
 
                       <p className="whitespace-pre-wrap text-sm leading-6 text-gray-600">
                         {selectedRecord.notes || "No notes recorded."}
@@ -1139,13 +1420,14 @@ export default function PurchaseReturnsReportPage() {
                     </div>
                   </div>
 
-                  <div className="mt-5 flex justify-end">
+                  {/* Preview button */}
+                  <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-gray-200 pt-5">
                     <button
                       type="button"
-                      onClick={printReturn}
-                      className="rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-gray-800"
+                      onClick={() => setPreviewOpen(true)}
+                      className={primaryButtonClass}
                     >
-                      Print purchase return
+                      Preview / Download
                     </button>
                   </div>
                 </>
@@ -1154,6 +1436,90 @@ export default function PurchaseReturnsReportPage() {
           </div>
         </div>
       )}
+
+      {/* ---------------------------------------------------
+          PRINT PREVIEW POPUP - SAME PAGE, NOT A NEW TAB
+      --------------------------------------------------- */}
+      {previewOpen && selectedRecord && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3 md:p-6"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setPreviewOpen(false);
+            }
+          }}
+        >
+          <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            {/* Preview header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">
+                  Purchase Return Preview
+                </h2>
+
+                <p className="mt-1 text-sm text-gray-500">
+                  {selectedRecord.return_number}
+                  {" · "}
+                  {selectedRecord.supplier_name}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={printPreview}
+                  className={primaryButtonClass}
+                >
+                  Print / Save as PDF
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(false)}
+                  className={buttonClass}
+                >
+                  Close Preview
+                </button>
+              </div>
+            </div>
+
+            {/* Preview document */}
+            <div className="min-h-0 flex-1 overflow-auto bg-gray-100 p-3 md:p-6">
+              <div className="mx-auto min-h-[700px] w-full max-w-[1100px] overflow-hidden bg-white shadow-md">
+                <iframe
+                  title="Purchase return document preview"
+                  srcDoc={previewHTML}
+                  className="h-[75vh] min-h-[650px] w-full border-0"
+                  sandbox="allow-same-origin"
+                />
+              </div>
+            </div>
+
+            {/* Preview footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-5 py-3">
+              <p className="text-xs text-gray-500">
+                Use Print / Save as PDF to print or save this document as a PDF.
+              </p>
+
+              <button
+                type="button"
+                onClick={printPreview}
+                className={primaryButtonClass}
+              >
+                Print / Save as PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hidden iframe used for printing. It does not open another tab. */}
+      <iframe
+        id="purchase-return-print-frame"
+        title="Purchase return print frame"
+        className="pointer-events-none fixed left-[-10000px] top-0 h-px w-px opacity-0"
+        aria-hidden="true"
+      />
     </main>
   );
 }

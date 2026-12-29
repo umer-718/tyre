@@ -199,22 +199,24 @@ export async function GET(request) {
 
     if (search) {
       conditions.push(`
-        (
-          LOWER(p.sku) LIKE LOWER(?)
-          OR LOWER(p.name) LIKE LOWER(?)
-          OR LOWER(COALESCE(p.brand, '')) LIKE LOWER(?)
-          OR LOWER(COALESCE(p.category, '')) LIKE LOWER(?)
-        )
-      `);
+  (
+    LOWER(p.sku) LIKE LOWER(?)
+    OR LOWER(COALESCE(p.barcode, '')) LIKE LOWER(?)
+    OR LOWER(p.name) LIKE LOWER(?)
+    OR LOWER(COALESCE(p.brand, '')) LIKE LOWER(?)
+    OR LOWER(COALESCE(p.category, '')) LIKE LOWER(?)
+  )
+`);
 
       const searchValue = `%${search}%`;
 
       filterValues.push(
-        searchValue,
-        searchValue,
-        searchValue,
-        searchValue
-      );
+  searchValue,
+  searchValue,
+  searchValue,
+  searchValue,
+  searchValue
+);
     }
 
     if (status === "ACTIVE") {
@@ -278,8 +280,9 @@ export async function GET(request) {
     const productsSql = `
       SELECT
         p.id,
-        p.sku,
-        p.name,
+p.sku,
+p.barcode,
+p.name,
         p.description,
         p.regular_price,
         p.currency,
@@ -386,13 +389,24 @@ export async function POST(request) {
     const body = await request.json();
 
     const sku = String(body.sku || "").trim();
-    const name = String(body.name || "").trim();
+const barcode = String(body.barcode ?? "").trim() || null;
+const name = String(body.name || "").trim();
     const description = String(body.description || "").trim();
     const brand = String(body.brand || "").trim();
     const category = String(body.category || "").trim();
 
     const priceText = String(body.regularPrice ?? "").trim();
     const regularPrice = Number(priceText);
+
+    if (barcode !== null && barcode.length > 100) {
+  return NextResponse.json(
+    {
+      success: false,
+      message: "Barcode must be at most 100 characters.",
+    },
+    { status: 400 }
+  );
+}
 
     if (!sku || sku.length > 80) {
       return NextResponse.json(
@@ -562,37 +576,39 @@ export async function POST(request) {
 
     // Create product.
     const insertResult = await client.query(
-      `
-        INSERT INTO inventory_products (
-          sku,
-          name,
-          description,
-          regular_price,
-          currency,
-          brand,
-          category,
-          tags,
-          image_url,
-          attributes,
-          created_by,
-          updated_by
-        )
-        VALUES (?, ?, ?, ?, 'USD', ?, ?, ?, ?, ?, ?, ?)
-      `,
-      [
-        sku,
-        name,
-        description || null,
-        regularPrice,
-        brand || null,
-        category || null,
-        JSON.stringify(tags),
-        imageUrl,
-        JSON.stringify(attributes),
-        access.user.id,
-        access.user.id,
-      ]
-    );
+  `
+    INSERT INTO inventory_products (
+      sku,
+      barcode,
+      name,
+      description,
+      regular_price,
+      currency,
+      brand,
+      category,
+      tags,
+      image_url,
+      attributes,
+      created_by,
+      updated_by
+    )
+    VALUES (?, ?, ?, ?, ?, 'USD', ?, ?, ?, ?, ?, ?, ?)
+  `,
+  [
+    sku,
+    barcode,
+    name,
+    description || null,
+    regularPrice,
+    brand || null,
+    category || null,
+    JSON.stringify(tags),
+    imageUrl,
+    JSON.stringify(attributes),
+    access.user.id,
+    access.user.id,
+  ]
+);
 
     const productResult = await client.query(
       `
@@ -731,15 +747,21 @@ export async function POST(request) {
     }
 
     if (isDuplicateError(error)) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "This SKU already exists. Each product must have a unique SKU.",
-        },
-        { status: 409 }
-      );
-    }
+  const errorMessage = String(error.message || "").toLowerCase();
+
+  const message =
+    errorMessage.includes("barcode")
+      ? "This barcode is already assigned to another product."
+      : "This SKU already exists. Each product must have a unique SKU.";
+
+  return NextResponse.json(
+    {
+      success: false,
+      message,
+    },
+    { status: 409 }
+  );
+}
 
     console.error("Inventory POST error:", error);
 

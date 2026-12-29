@@ -16,11 +16,12 @@ const defaultAttributes = [
   { name: "Tread-Wear", value: "" },
   { name: "Traction", value: "" },
   { name: "Road-Hazard", value: "" }
-  
+
 ];
 
 const initialForm = {
   sku: "",
+  barcode: "",
   name: "",
   regularPrice: "",
   description: "",
@@ -142,9 +143,8 @@ function SearchableSelect({
 
   return (
     <div
-      className={`relative min-w-0 ${
-        open ? "z-[120]" : "z-0"
-      } ${className}`}
+      className={`relative min-w-0 ${open ? "z-[120]" : "z-0"
+        } ${className}`}
     >
       <button
         type="button"
@@ -218,11 +218,10 @@ function SearchableSelect({
                       onChange(item.value);
                       closeDropdown();
                     }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-xs transition hover:bg-blue-50 ${
-                      String(value) === String(item.value)
-                        ? "bg-blue-50 font-semibold text-blue-700"
-                        : "text-slate-700"
-                    }`}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-xs transition hover:bg-blue-50 ${String(value) === String(item.value)
+                      ? "bg-blue-50 font-semibold text-blue-700"
+                      : "text-slate-700"
+                      }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       {item.imageUrl && (
@@ -732,6 +731,16 @@ export default function ManualProductPage() {
   const [selectedBinId, setSelectedBinId] = useState("");
   const [openingStock, setOpeningStock] = useState("");
 
+  const [entryMode, setEntryMode] = useState("new");
+
+  // const [existingProductSearch, setExistingProductSearch] = useState("");
+  const [existingProducts, setExistingProducts] = useState([]);
+const [selectedExistingProductId, setSelectedExistingProductId] = useState("");
+const [existingProductSearching, setExistingProductSearching] = useState(false);
+const [existingProductSearchError, setExistingProductSearchError] = useState("");
+const [existingProductsLoaded, setExistingProductsLoaded] = useState(false);
+  const [existingStockQuantity, setExistingStockQuantity] = useState("");
+
   const [locationsLoading, setLocationsLoading] = useState(false);
   const [locationsError, setLocationsError] = useState("");
 
@@ -919,6 +928,51 @@ export default function ManualProductPage() {
     }
   }, []);
 
+  async function searchExistingProducts() {
+  if (existingProductSearching || existingProductsLoaded) return;
+
+  setExistingProductSearching(true);
+  setExistingProductSearchError("");
+
+  try {
+    const response = await fetch(
+      "/api/inventory?status=ACTIVE&limit=10000",
+      { cache: "no-store" }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(
+        data.message || "Unable to load inventory products."
+      );
+    }
+
+    const products = Array.isArray(data.products)
+      ? data.products
+      : [];
+
+    setExistingProducts(products);
+    setExistingProductsLoaded(true);
+
+    if (products.length === 0) {
+      setExistingProductSearchError(
+        "No active inventory products were found."
+      );
+    }
+  } catch (err) {
+    setExistingProductSearchError(
+      err.message || "Unable to load inventory products."
+    );
+  } finally {
+    setExistingProductSearching(false);
+  }
+}
+ useEffect(() => {
+  if (entryMode === "existing" && !existingProductsLoaded) {
+    searchExistingProducts();
+  }
+}, [entryMode, existingProductsLoaded]);
   useEffect(() => {
     if (
       permissionLoading ||
@@ -1073,7 +1127,7 @@ export default function ManualProductPage() {
           categoryType,
           parentId:
             modalType === "category" &&
-            categoryType === "subcategory"
+              categoryType === "subcategory"
               ? Number(parentId)
               : null,
           imageUrl:
@@ -1096,8 +1150,8 @@ export default function ManualProductPage() {
           )
             ? current
             : [...current, savedOption].sort((a, b) =>
-                a.name.localeCompare(b.name)
-              )
+              a.name.localeCompare(b.name)
+            )
         );
 
         setForm((current) => ({
@@ -1111,8 +1165,8 @@ export default function ManualProductPage() {
           )
             ? current
             : [...current, savedOption].sort((a, b) =>
-                a.name.localeCompare(b.name)
-              )
+              a.name.localeCompare(b.name)
+            )
         );
 
         setForm((current) => ({
@@ -1418,6 +1472,14 @@ export default function ManualProductPage() {
     setSaving(true);
     setError("");
 
+    const barcode = String(form.barcode || "").trim();
+
+    if (barcode.length > 100) {
+      setError("Barcode must be at most 100 characters.");
+      setSaving(false);
+      return;
+    }
+
     let attributeObject;
 
     try {
@@ -1453,11 +1515,11 @@ export default function ManualProductPage() {
     const initialStock =
       quantity > 0
         ? {
-            warehouseId: Number(selectedWarehouseId),
-            rackId: Number(selectedRackId),
-            binId: Number(selectedBinId),
-            quantity,
-          }
+          warehouseId: Number(selectedWarehouseId),
+          rackId: Number(selectedRackId),
+          binId: Number(selectedBinId),
+          quantity,
+        }
         : null;
 
     try {
@@ -1466,6 +1528,7 @@ export default function ManualProductPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
+          barcode,
           regularPrice: form.regularPrice,
           tags: form.tags
             .split(",")
@@ -1506,8 +1569,108 @@ export default function ManualProductPage() {
       setSaving(false);
     }
   }
+  async function handleExistingStockSubmit(event) {
+    event.preventDefault();
 
+    if (!canCreateInventory || saving) return;
+
+    setError("");
+
+    if (!selectedExistingProductId) {
+      setError("Please search and select an existing product.");
+      return;
+    }
+
+    if (!selectedWarehouseId || !selectedRackId || !selectedBinId) {
+      setError("Select a warehouse, rack and bin.");
+      return;
+    }
+
+    const quantityText = String(existingStockQuantity).trim();
+
+    if (
+      !/^\d{1,11}(\.\d{1,3})?$/.test(quantityText) ||
+      Number(quantityText) <= 0
+    ) {
+      setError(
+        "Enter a quantity greater than zero with up to 3 decimal places."
+      );
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      const response = await fetch("/api/inventory/receive", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          productId: Number(selectedExistingProductId),
+          warehouseId: Number(selectedWarehouseId),
+          binId: Number(selectedBinId),
+          quantity: quantityText,
+          requestKey: crypto.randomUUID(),
+          reference: "OPENING STOCK",
+          notes: "Opening stock received for an existing product.",
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.message || "Unable to receive opening stock."
+        );
+      }
+
+      if (data.duplicate) {
+        throw new Error(
+          "This stock receipt was already processed. Check inventory before trying again."
+        );
+      }
+
+      if (
+        !data.receipt ||
+        Number(data.receipt.productId) !== Number(selectedExistingProductId) ||
+        Number(data.receipt.quantity) !== Number(quantityText)
+      ) {
+        throw new Error(
+          "The API did not confirm the expected stock receipt. Check inventory records before retrying."
+        );
+      }
+
+      router.push("/dashboard/inventory");
+      router.refresh();
+    } catch (err) {
+      setError(
+        err.message || "Unable to receive stock for this product."
+      );
+      setSaving(false);
+    }
+  }
   /* DROPDOWN OPTIONS */
+
+  const existingProductOptions = useMemo(
+  () =>
+    existingProducts.map((product) => ({
+      value: String(product.id),
+      label: [
+        product.name || "Unnamed Product",
+        `SKU: ${product.sku || "N/A"}`,
+        `Barcode: ${product.barcode || "N/A"}`,
+        `Brand: ${product.brand || "N/A"}`,
+        `Category: ${product.category || "N/A"}`,
+      ].join(" | "),
+    })),
+  [existingProducts]
+);
+
+  const selectedExistingProduct = existingProducts.find(
+    (product) =>
+      String(product.id) === String(selectedExistingProductId)
+  );
 
   const categoryOptions = useMemo(() => {
     return categories
@@ -1577,9 +1740,8 @@ export default function ManualProductPage() {
   );
 
   const locationSummary = selectedWarehouse
-    ? `${selectedWarehouse.name}${
-        selectedRack ? ` / ${selectedRack.name}` : ""
-      }${selectedBin ? ` / ${selectedBin.name}` : ""}`
+    ? `${selectedWarehouse.name}${selectedRack ? ` / ${selectedRack.name}` : ""
+    }${selectedBin ? ` / ${selectedBin.name}` : ""}`
     : "No warehouse selected";
 
   /* PERMISSION LOADING */
@@ -1687,464 +1849,805 @@ export default function ManualProductPage() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <fieldset
-            disabled={!canCreateInventory}
-            className="space-y-5 disabled:cursor-not-allowed"
+        <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => {
+              setEntryMode("new");
+              setError("");
+            }}
+            className={`rounded-lg border px-4 py-3 text-left transition ${entryMode === "new"
+                ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+                : "border-slate-200 bg-white hover:border-blue-300"
+              }`}
           >
-            {/* BASIC PRODUCT INFORMATION */}
+            <span className="block text-sm font-bold text-slate-900">
+              New Product
+            </span>
+            <span className="mt-1 block text-xs text-slate-500">
+              Create a product and optionally assign its opening stock.
+            </span>
+          </button>
 
-            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-              <SectionHeading
-                title="Basic Product Information"
-                description="Enter the product identification, pricing, category, brand and image details."
-              />
+          {canCreateInventory && (
+            <button
+              type="button"
+              onClick={() => {
+                setEntryMode("existing");
+                setError("");
+              }}
+              className={`rounded-lg border px-4 py-3 text-left transition ${entryMode === "existing"
+                  ? "border-emerald-500 bg-emerald-50 ring-2 ring-emerald-100"
+                  : "border-slate-200 bg-white hover:border-emerald-300"
+                }`}
+            >
+              <span className="block text-sm font-bold text-slate-900">
+                Existing Product
+              </span>
+              <span className="mt-1 block text-xs text-slate-500">
+                Find an existing product and add its opening stock.
+              </span>
+            </button>
+          )}
+        </div>
 
-              <div className="grid gap-x-5 gap-y-5 md:grid-cols-2">
-                <Field
-                  label="SKU"
-                  required
-                  hint="Enter the SKU manually or scan a barcode while this field is focused. The scanned value will be saved as the SKU."
-                >
-                  <input
-                    className={inputClass}
-                    value={form.sku}
-                    onChange={(e) => updateField("sku", e.target.value)}
-                    required
-                    maxLength={80}
-                    placeholder="Enter or scan SKU / barcode"
-                    autoComplete="off"
-                  />
-                </Field>
+        {entryMode === "new" ? (
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <fieldset
+              disabled={!canCreateInventory}
+              className="space-y-5 disabled:cursor-not-allowed"
+            >
+              {/* BASIC PRODUCT INFORMATION */}
 
-                <Field label="Product Name" required>
-                  <input
-                    className={inputClass}
-                    value={form.name}
-                    onChange={(e) => updateField("name", e.target.value)}
-                    required
-                    maxLength={300}
-                    placeholder="Enter product name"
-                  />
-                </Field>
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+                <SectionHeading
+                  title="Basic Product Information"
+                  description="Enter the product identification, pricing, category, brand and image details."
+                />
 
-                <Field label="Regular Price (USD)" required>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                      $
-                    </span>
-
-                    <input
-                      className={`${inputClass} pl-7`}
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form.regularPrice}
-                      onChange={(e) =>
-                        updateField("regularPrice", e.target.value)
-                      }
-                      required
-                      placeholder="0"
-                    />
-                  </div>
-                </Field>
-
-                {/* CATEGORY */}
-
-                <Field label="Category" required>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <SearchableSelect
-                      className="flex-1"
-                      value={form.category}
-                      onChange={(value) =>
-                        updateField("category", value)
-                      }
-                      options={categoryOptions}
-                      placeholder={
-                        optionsLoading
-                          ? "Loading categories..."
-                          : "Search or select category"
-                      }
-                      searchPlaceholder="Search category name..."
-                      disabled={optionsLoading}
-                    />
-
-                    {canCreateInventory && (
-                      <button
-                        type="button"
-                        onClick={() => openOptionModal("category")}
-                        className="min-h-[42px] shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
-                      >
-                        Add Category
-                      </button>
-                    )}
-                  </div>
-                </Field>
-
-                {/* BRAND */}
-
-                <Field label="Brand" required>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <SearchableSelect
-                      className="flex-1"
-                      value={form.brand}
-                      onChange={(value) => updateField("brand", value)}
-                      options={brandOptions}
-                      placeholder={
-                        optionsLoading
-                          ? "Loading brands..."
-                          : "Search or select brand"
-                      }
-                      searchPlaceholder="Search brand name..."
-                      disabled={optionsLoading}
-                    />
-
-                    {canCreateInventory && (
-                      <button
-                        type="button"
-                        onClick={() => openOptionModal("brand")}
-                        className="min-h-[42px] shrink-0 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700 transition hover:bg-violet-100"
-                      >
-                        Add Brand
-                      </button>
-                    )}
-                  </div>
-                </Field>
-
-                {/* TAGS */}
-
-                <Field
-                  label="Product Tags"
-                  hint="Separate multiple tags with commas."
-                >
-                  <input
-                    className={inputClass}
-                    value={form.tags}
-                    onChange={(e) => updateField("tags", e.target.value)}
-                    placeholder="Passenger, Premium, All Season"
-                  />
-                </Field>
-
-                {/* PRODUCT IMAGE */}
-
-                <div className="min-w-0">
+                <div className="grid gap-x-5 gap-y-5 md:grid-cols-2">
                   <Field
-                    label="Product Image"
-                    hint="Supported formats: JPG, PNG, WEBP and GIF. Maximum size: 5 MB."
+                    label="SKU"
+                    required
+                    hint="Enter the internal product SKU. This is separate from the barcode."
                   >
                     <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      disabled={productImageUploading}
-                      onChange={handleProductImageChange}
-                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-blue-700"
-                    />
-                  </Field>
-
-                  {productImageUploading && (
-                    <div className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-3">
-                      <p className="text-xs font-semibold text-blue-700">
-                        Uploading product image. Please wait.
-                      </p>
-                    </div>
-                  )}
-
-                  {form.imageUrl ? (
-                    <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[160px_1fr] sm:items-center">
-                        <div className="h-40 w-full overflow-hidden rounded-lg border border-slate-200 bg-white sm:h-40 sm:w-40">
-                          <img
-                            src={form.imageUrl}
-                            alt="Product preview"
-                            className="block h-full w-full object-cover object-center"
-                          />
-                        </div>
-
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-800">
-                            Product image selected
-                          </p>
-
-                          <p className="mt-1 break-all text-[11px] text-slate-400">
-                            {form.imageUrl}
-                          </p>
-
-                          <button
-                            type="button"
-                            disabled={productImageUploading}
-                            onClick={() => updateField("imageUrl", "")}
-                            className="mt-3 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
-                          >
-                            Remove Image
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="mt-3 flex min-h-[120px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-center">
-                      <p className="text-sm font-semibold text-slate-600">
-                        No product image selected
-                      </p>
-
-                      <p className="mt-1 text-xs text-slate-400">
-                        Choose an image above to see its preview here.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* WAREHOUSE AND STOCK */}
-
-                <div className="min-w-0">
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Warehouse and Stock
-                  </label>
-
-                  {canCreateInventory && (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <button
-                        type="button"
-                        onClick={openWarehousePopup}
-                        className="min-h-[42px] rounded-lg border border-blue-200 bg-blue-50 px-2 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
-                      >
-                        Warehouses
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={openBinPopup}
-                        className="min-h-[42px] rounded-lg border border-violet-200 bg-violet-50 px-2 py-2 text-xs font-bold text-violet-700 transition hover:bg-violet-100"
-                      >
-                        Rack and Bin
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={openStockPopup}
-                        className="min-h-[42px] rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-2 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
-                      >
-                        Opening Stock
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                        Selected Location
-                      </p>
-
-                      <p className="mt-1 break-words text-xs font-semibold text-slate-700">
-                        {locationSummary}
-                      </p>
-                    </div>
-
-                    <div className="border-t border-slate-200 pt-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                        Opening Stock Quantity
-                      </p>
-
-                      <p className="mt-1 text-sm font-bold text-slate-800">
-                        {openingStock || "0"}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* DESCRIPTION */}
-
-                <div className="md:col-span-2">
-                  <Field label="Product Description">
-                    <textarea
                       className={inputClass}
-                      rows={4}
-                      maxLength={20000}
-                      value={form.description}
-                      onChange={(e) =>
-                        updateField("description", e.target.value)
-                      }
-                      placeholder="Enter detailed product information..."
+                      value={form.sku}
+                      onChange={(e) => updateField("sku", e.target.value)}
+                      required
+                      maxLength={80}
+                      placeholder="Enter product SKU"
+                      autoComplete="off"
                     />
                   </Field>
-                </div>
-              </div>
 
-              {optionsError && (
-                <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                  <p>{optionsError}</p>
-
-                  <button
-                    type="button"
-                    onClick={loadOptions}
-                    className="mt-2 font-bold underline"
-                    disabled={optionsLoading}
+                  <Field
+                    label="Barcode"
+                    hint="Scan the product barcode or enter it manually. The barcode is independent of the SKU."
                   >
-                    {optionsLoading ? "Loading..." : "Try Again"}
-                  </button>
-                </div>
-              )}
-            </section>
+                    <input
+                      className={inputClass}
+                      type="text"
+                      inputMode="none"
+                      value={form.barcode}
+                      onChange={(e) => updateField("barcode", e.target.value)}
+                      maxLength={100}
+                      placeholder="Scan or enter barcode"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </Field>
 
-            {/* PRODUCT SPECIFICATIONS - UNLIMITED */}
+                  <Field label="Product Name" required>
+                    <input
+                      className={inputClass}
+                      value={form.name}
+                      onChange={(e) => updateField("name", e.target.value)}
+                      required
+                      maxLength={300}
+                      placeholder="Enter product name"
+                    />
+                  </Field>
 
-            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-              <div className="mb-5 flex flex-col gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <h2 className="text-base font-bold tracking-tight text-slate-900">
-                    Product Specifications
-                  </h2>
+                  <Field label="Regular Price (USD)" required>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                        $
+                      </span>
 
-                  <p className="mt-1 text-xs leading-5 text-slate-500">
-                    Add tyre specifications and any other product characteristics.
-                    You can add as many attributes as required.
-                  </p>
-                </div>
+                      <input
+                        className={`${inputClass} pl-7`}
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={form.regularPrice}
+                        onChange={(e) =>
+                          updateField("regularPrice", e.target.value)
+                        }
+                        required
+                        placeholder="0"
+                      />
+                    </div>
+                  </Field>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
-                    {attributes.length} attributes
-                  </span>
+                  {/* CATEGORY */}
 
-                  {canCreateInventory && (
-                    <button
-                      type="button"
-                      onClick={addAttribute}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700"
-                    >
-                      <span className="text-base leading-none">+</span>
-                      Add Attribute
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {attributes.length > 0 ? (
-                <div className="space-y-3">
-                  {attributes.map((attribute, index) => (
-                    <div
-                      key={index}
-                      className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3 md:grid-cols-[1fr_1.5fr_auto] md:items-end"
-                    >
-                      <Field label={`Attribute ${index + 1} Name`}>
-                        <input
-                          className={inputClass}
-                          value={attribute.name}
-                          onChange={(e) =>
-                            updateAttribute(index, "name", e.target.value)
-                          }
-                          maxLength={150}
-                          placeholder="Example: Season"
-                        />
-                      </Field>
-
-                      <Field label="Specification Value">
-                        <input
-                          className={inputClass}
-                          value={attribute.value}
-                          onChange={(e) =>
-                            updateAttribute(index, "value", e.target.value)
-                          }
-                          maxLength={2000}
-                          placeholder="Example: All Season"
-                        />
-                      </Field>
+                  <Field label="Category" required>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <SearchableSelect
+                        className="flex-1"
+                        value={form.category}
+                        onChange={(value) =>
+                          updateField("category", value)
+                        }
+                        options={categoryOptions}
+                        placeholder={
+                          optionsLoading
+                            ? "Loading categories..."
+                            : "Search or select category"
+                        }
+                        searchPlaceholder="Search category name..."
+                        disabled={optionsLoading}
+                      />
 
                       {canCreateInventory && (
                         <button
                           type="button"
-                          onClick={() => removeAttribute(index)}
-                          className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                          onClick={() => openOptionModal("category")}
+                          className="min-h-[42px] shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
                         >
-                          Remove
+                          Add Category
                         </button>
                       )}
                     </div>
-                  ))}
+                  </Field>
+
+                  {/* BRAND */}
+
+                  <Field label="Brand" required>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <SearchableSelect
+                        className="flex-1"
+                        value={form.brand}
+                        onChange={(value) => updateField("brand", value)}
+                        options={brandOptions}
+                        placeholder={
+                          optionsLoading
+                            ? "Loading brands..."
+                            : "Search or select brand"
+                        }
+                        searchPlaceholder="Search brand name..."
+                        disabled={optionsLoading}
+                      />
+
+                      {canCreateInventory && (
+                        <button
+                          type="button"
+                          onClick={() => openOptionModal("brand")}
+                          className="min-h-[42px] shrink-0 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700 transition hover:bg-violet-100"
+                        >
+                          Add Brand
+                        </button>
+                      )}
+                    </div>
+                  </Field>
+
+                  {/* TAGS */}
+
+                  <Field
+                    label="Product Tags"
+                    hint="Separate multiple tags with commas."
+                  >
+                    <input
+                      className={inputClass}
+                      value={form.tags}
+                      onChange={(e) => updateField("tags", e.target.value)}
+                      placeholder="Passenger, Premium, All Season"
+                    />
+                  </Field>
+
+                  {/* PRODUCT IMAGE */}
+
+                  <div className="min-w-0">
+                    <Field
+                      label="Product Image"
+                      hint="Supported formats: JPG, PNG, WEBP and GIF. Maximum size: 5 MB."
+                    >
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        disabled={productImageUploading}
+                        onChange={handleProductImageChange}
+                        className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-blue-700"
+                      />
+                    </Field>
+
+                    {productImageUploading && (
+                      <div className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-3">
+                        <p className="text-xs font-semibold text-blue-700">
+                          Uploading product image. Please wait.
+                        </p>
+                      </div>
+                    )}
+
+                    {form.imageUrl ? (
+                      <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[160px_1fr] sm:items-center">
+                          <div className="h-40 w-full overflow-hidden rounded-lg border border-slate-200 bg-white sm:h-40 sm:w-40">
+                            <img
+                              src={form.imageUrl}
+                              alt="Product preview"
+                              className="block h-full w-full object-cover object-center"
+                            />
+                          </div>
+
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-800">
+                              Product image selected
+                            </p>
+
+                            <p className="mt-1 break-all text-[11px] text-slate-400">
+                              {form.imageUrl}
+                            </p>
+
+                            <button
+                              type="button"
+                              disabled={productImageUploading}
+                              onClick={() => updateField("imageUrl", "")}
+                              className="mt-3 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
+                            >
+                              Remove Image
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-3 flex min-h-[120px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-center">
+                        <p className="text-sm font-semibold text-slate-600">
+                          No product image selected
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-400">
+                          Choose an image above to see its preview here.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* WAREHOUSE AND STOCK */}
+
+                  <div className="min-w-0">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Warehouse and Stock
+                    </label>
+
+                    {canCreateInventory && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <button
+                          type="button"
+                          onClick={openWarehousePopup}
+                          className="min-h-[42px] rounded-lg border border-blue-200 bg-blue-50 px-2 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
+                        >
+                          Warehouses
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={openBinPopup}
+                          className="min-h-[42px] rounded-lg border border-violet-200 bg-violet-50 px-2 py-2 text-xs font-bold text-violet-700 transition hover:bg-violet-100"
+                        >
+                          Rack and Bin
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={openStockPopup}
+                          className="min-h-[42px] rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-2 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                        >
+                          Opening Stock
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Selected Location
+                        </p>
+
+                        <p className="mt-1 break-words text-xs font-semibold text-slate-700">
+                          {locationSummary}
+                        </p>
+                      </div>
+
+                      <div className="border-t border-slate-200 pt-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Opening Stock Quantity
+                        </p>
+
+                        <p className="mt-1 text-sm font-bold text-slate-800">
+                          {openingStock || "0"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* DESCRIPTION */}
+
+                  <div className="md:col-span-2">
+                    <Field label="Product Description">
+                      <textarea
+                        className={inputClass}
+                        rows={4}
+                        maxLength={20000}
+                        value={form.description}
+                        onChange={(e) =>
+                          updateField("description", e.target.value)
+                        }
+                        placeholder="Enter detailed product information..."
+                      />
+                    </Field>
+                  </div>
                 </div>
-              ) : (
-                <div className="rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
-                  <p className="text-sm font-semibold text-slate-700">
-                    No specifications added
-                  </p>
 
-                  <p className="mt-1 text-xs text-slate-500">
-                    Add an attribute to describe this product.
-                  </p>
+                {optionsError && (
+                  <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                    <p>{optionsError}</p>
 
-                  {canCreateInventory && (
+                    <button
+                      type="button"
+                      onClick={loadOptions}
+                      className="mt-2 font-bold underline"
+                      disabled={optionsLoading}
+                    >
+                      {optionsLoading ? "Loading..." : "Try Again"}
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {/* PRODUCT SPECIFICATIONS - UNLIMITED */}
+
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+                <div className="mb-5 flex flex-col gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h2 className="text-base font-bold tracking-tight text-slate-900">
+                      Product Specifications
+                    </h2>
+
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      Add tyre specifications and any other product characteristics.
+                      You can add as many attributes as required.
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+                      {attributes.length} attributes
+                    </span>
+
+                    {canCreateInventory && (
+                      <button
+                        type="button"
+                        onClick={addAttribute}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700"
+                      >
+                        <span className="text-base leading-none">+</span>
+                        Add Attribute
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {attributes.length > 0 ? (
+                  <div className="space-y-3">
+                    {attributes.map((attribute, index) => (
+                      <div
+                        key={index}
+                        className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3 md:grid-cols-[1fr_1.5fr_auto] md:items-end"
+                      >
+                        <Field label={`Attribute ${index + 1} Name`}>
+                          <input
+                            className={inputClass}
+                            value={attribute.name}
+                            onChange={(e) =>
+                              updateAttribute(index, "name", e.target.value)
+                            }
+                            maxLength={150}
+                            placeholder="Example: Season"
+                          />
+                        </Field>
+
+                        <Field label="Specification Value">
+                          <input
+                            className={inputClass}
+                            value={attribute.value}
+                            onChange={(e) =>
+                              updateAttribute(index, "value", e.target.value)
+                            }
+                            maxLength={2000}
+                            placeholder="Example: All Season"
+                          />
+                        </Field>
+
+                        {canCreateInventory && (
+                          <button
+                            type="button"
+                            onClick={() => removeAttribute(index)}
+                            className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
+                    <p className="text-sm font-semibold text-slate-700">
+                      No specifications added
+                    </p>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                      Add an attribute to describe this product.
+                    </p>
+
+                    {canCreateInventory && (
+                      <button
+                        type="button"
+                        onClick={addAttribute}
+                        className="mt-4 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700"
+                      >
+                        Add First Attribute
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {canCreateInventory && (
+                  <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-[11px] leading-5 text-slate-500">
+
+                    </p>
+
                     <button
                       type="button"
                       onClick={addAttribute}
-                      className="mt-4 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700"
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
                     >
-                      Add First Attribute
+                      <span className="text-base leading-none">+</span>
+                      Add Another Attribute
                     </button>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </section>
+            </fieldset>
+
+            {/* FORM ERRORS */}
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-3 text-xs leading-5 text-red-700"
+              >
+                {error}
+              </div>
+            )}
+
+            {/* FORM ACTIONS */}
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/inventory")}
+                disabled={saving}
+                className="rounded-lg border border-slate-300 bg-white px-6 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+              >
+                Cancel
+              </button>
 
               {canCreateInventory && (
-                <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-[11px] leading-5 text-slate-500">
-                    
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={addAttribute}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
-                  >
-                    <span className="text-base leading-none">+</span>
-                    Add Another Attribute
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  disabled={
+                    saving ||
+                    optionsLoading ||
+                    productImageUploading
+                  }
+                  className="rounded-lg bg-blue-600 px-7 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {productImageUploading
+                    ? "Uploading Image..."
+                    : saving
+                      ? "Saving Product..."
+                      : "Save Product"}
+                </button>
               )}
-            </section>
-          </fieldset>
-
-          {/* FORM ERRORS */}
-
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-3 py-3 text-xs leading-5 text-red-700"
-            >
-              {error}
             </div>
-          )}
+          </form>
+        ) : (
+          <form
+            onSubmit={handleExistingStockSubmit}
+            className="space-y-5"
+          >
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+  <SectionHeading
+    title="Select Existing Product"
+    description="Click the dropdown to view all active inventory products. Search by product name, SKU, barcode, brand or category."
+  />
 
-          {/* FORM ACTIONS */}
+  <div className="space-y-4">
+    <Field
+      label="Choose Product"
+      required
+      hint={
+        existingProductSearching
+          ? "Loading inventory products..."
+          : `${existingProducts.length} product(s) available. Click the dropdown and type to search.`
+      }
+    >
+      <SearchableSelect
+        value={selectedExistingProductId}
+        onChange={(value) => {
+          setSelectedExistingProductId(value);
+          setError("");
+        }}
+        options={existingProductOptions}
+        placeholder={
+          existingProductSearching
+            ? "Loading products..."
+            : existingProducts.length > 0
+              ? "Click here to select or search a product"
+              : "No products available"
+        }
+        searchPlaceholder="Search name, SKU, barcode, brand or category..."
+        disabled={existingProductSearching || existingProducts.length === 0}
+      />
+    </Field>
 
-          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
-            <button
-              type="button"
-              onClick={() => router.push("/dashboard/inventory")}
-              disabled={saving}
-              className="rounded-lg border border-slate-300 bg-white px-6 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-            >
-              Cancel
-            </button>
+    {existingProductSearching && (
+      <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-3 text-xs font-medium text-blue-700">
+        Loading all active inventory products...
+      </div>
+    )}
 
-            {canCreateInventory && (
+    {existingProductSearchError && (
+      <div
+        className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-xs text-amber-800 sm:flex-row sm:items-center sm:justify-between"
+        role="status"
+      >
+        <span>{existingProductSearchError}</span>
+
+        <button
+          type="button"
+          onClick={() => {
+            setExistingProductsLoaded(false);
+            setExistingProductSearchError("");
+          }}
+          className="shrink-0 font-bold underline"
+        >
+          Try Again
+        </button>
+      </div>
+    )}
+
+    {selectedExistingProduct && (
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+              Selected Product
+            </p>
+
+            <h3 className="mt-2 text-base font-bold text-slate-900">
+              {selectedExistingProduct.name}
+            </h3>
+          </div>
+
+          <span className="w-fit rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-[10px] font-bold text-emerald-700">
+            Product Selected
+          </span>
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <p className="text-[10px] font-semibold uppercase text-slate-500">
+              SKU
+            </p>
+            <p className="mt-1 text-xs font-semibold text-slate-800">
+              {selectedExistingProduct.sku || "N/A"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-[10px] font-semibold uppercase text-slate-500">
+              Barcode
+            </p>
+            <p className="mt-1 break-all text-xs font-semibold text-slate-800">
+              {selectedExistingProduct.barcode || "Not assigned"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-[10px] font-semibold uppercase text-slate-500">
+              Brand
+            </p>
+            <p className="mt-1 text-xs font-semibold text-slate-800">
+              {selectedExistingProduct.brand || "N/A"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-[10px] font-semibold uppercase text-slate-500">
+              Category
+            </p>
+            <p className="mt-1 text-xs font-semibold text-slate-800">
+              {selectedExistingProduct.category || "N/A"}
+            </p>
+          </div>
+        </div>
+      </div>
+    )}
+  </div>
+</section>
+
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+              <SectionHeading
+                title="Stock Destination"
+                description="Choose the warehouse, rack and bin where the existing product will be stored."
+              />
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Warehouse" required>
+                  <SearchableSelect
+                    value={selectedWarehouseId}
+                    onChange={handleWarehouseChange}
+                    options={warehouseOptions}
+                    placeholder="Select warehouse"
+                    searchPlaceholder="Search warehouse..."
+                    disabled={locationsLoading}
+                  />
+                </Field>
+
+                <Field label="Rack" required>
+                  <SearchableSelect
+                    value={selectedRackId}
+                    onChange={handleRackChange}
+                    options={rackOptions}
+                    placeholder={
+                      !selectedWarehouseId
+                        ? "Select warehouse first"
+                        : "Select rack"
+                    }
+                    searchPlaceholder="Search rack..."
+                    disabled={!selectedWarehouseId || locationsLoading}
+                  />
+                </Field>
+
+                <Field label="Bin" required>
+                  <SearchableSelect
+                    value={selectedBinId}
+                    onChange={setSelectedBinId}
+                    options={binOptions}
+                    placeholder={
+                      !selectedRackId
+                        ? "Select rack first"
+                        : "Select bin"
+                    }
+                    searchPlaceholder="Search bin..."
+                    disabled={!selectedRackId || locationsLoading}
+                  />
+                </Field>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={openWarehousePopup}
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                >
+                  Manage Warehouses
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openBinPopup}
+                  className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2.5 text-xs font-bold text-violet-700 hover:bg-violet-100"
+                >
+                  Manage Racks and Bins
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openStockPopup}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                >
+                  View Stock Location
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Selected Storage Location
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-800">
+                  {locationSummary}
+                </p>
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+              <SectionHeading
+                title="Opening Stock Quantity"
+                description="Enter the quantity to add to the selected existing product and warehouse."
+              />
+
+              <Field
+                label="Quantity"
+                required
+                hint="Positive quantities only. Up to 3 decimal places are supported."
+              >
+                <input
+                  className={inputClass}
+                  type="number"
+                  min="0.001"
+                  step="0.001"
+                  value={existingStockQuantity}
+                  onChange={(event) => {
+                    setExistingStockQuantity(event.target.value);
+                    setError("");
+                  }}
+                  placeholder="Enter opening stock quantity"
+                />
+              </Field>
+
+              <div className="mt-4 rounded-lg border border-emerald-100 bg-emerald-50 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                  Quantity to Receive
+                </p>
+                <p className="mt-1 text-2xl font-extrabold text-emerald-800">
+                  {existingStockQuantity || "0"}
+                </p>
+              </div>
+            </section>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-3 text-xs leading-5 text-red-700"
+              >
+                {error}
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/inventory")}
+                disabled={saving}
+                className="rounded-lg border border-slate-300 bg-white px-6 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+
               <button
                 type="submit"
                 disabled={
                   saving ||
-                  optionsLoading ||
-                  productImageUploading
+                  existingProductSearching ||
+                  !selectedExistingProductId
                 }
-                className="rounded-lg bg-blue-600 px-7 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-emerald-600 px-7 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {productImageUploading
-                  ? "Uploading Image..."
-                  : saving
-                    ? "Saving Product..."
-                    : "Save Product"}
+                {saving ? "Receiving Stock..." : "Receive Opening Stock"}
               </button>
-            )}
-          </div>
-        </form>
+            </div>
+          </form>
+        )}
       </div>
+
+
 
       {/* WAREHOUSE MANAGEMENT */}
 
@@ -2347,8 +2850,8 @@ export default function ManualProductPage() {
               </p>
 
               {!selectedWarehouseId ||
-              !selectedRackId ||
-              !selectedBinId ? (
+                !selectedRackId ||
+                !selectedBinId ? (
                 <p className="mt-2 text-[11px] leading-5 text-amber-700">
                   Select a warehouse, rack and bin before confirming a positive stock quantity.
                 </p>

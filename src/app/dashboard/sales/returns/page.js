@@ -97,20 +97,20 @@ export default function SalesReturnsPage() {
   const [notice, setNotice] = useState("");
   const [loadingWarehouses, setLoadingWarehouses] = useState(true);
 
-// Sales and warehouse permissions
-const [permissions, setPermissions] = useState([]);
-const [permissionsLoaded, setPermissionsLoaded] = useState(false);
+  // Sales and warehouse permissions
+  const [permissions, setPermissions] = useState([]);
+  const [permissionsLoaded, setPermissionsLoaded] = useState(false);
 
-const hasPermission = (moduleKey, action) =>
-  permissions.some(
-    (permission) =>
-      permission.module_key === moduleKey &&
-      permission.action === action
-  );
+  const hasPermission = (moduleKey, action) =>
+    permissions.some(
+      (permission) =>
+        permission.module_key === moduleKey &&
+        permission.action === action
+    );
 
-const canViewSales = hasPermission("sales", "view");
-const canCreateSale = hasPermission("sales", "create");
-const canCreateWarehouse = hasPermission("warehouses", "create");
+  const canViewSales = hasPermission("sales", "view");
+  const canCreateSale = hasPermission("sales", "create");
+  const canCreateWarehouse = hasPermission("warehouses", "create");
 
   // Warehouse popup
 
@@ -264,96 +264,96 @@ const canCreateWarehouse = hasPermission("warehouses", "create");
 |--------------------------------------------------------------------------
 */
 
-useEffect(() => {
-  let cancelled = false;
+  useEffect(() => {
+    let cancelled = false;
 
-  async function loadPermissions() {
-    try {
-      const data = await fetchJson("/api/permissions/current");
+    async function loadPermissions() {
+      try {
+        const data = await fetchJson("/api/permissions/current");
+
+        if (cancelled) return;
+
+        const userPermissions = data.permissions || [];
+
+        setPermissions(userPermissions);
+
+        const canView = userPermissions.some(
+          (permission) =>
+            permission.module_key === "sales" &&
+            permission.action === "view"
+        );
+
+        const canCreate = userPermissions.some(
+          (permission) =>
+            permission.module_key === "sales" &&
+            permission.action === "create"
+        );
+
+        if (canView && !canCreate) {
+          setActiveTab("history");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Unable to load permissions.");
+        }
+      } finally {
+        if (!cancelled) {
+          setPermissionsLoaded(true);
+        }
+      }
+    }
+
+    loadPermissions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /*
+  |--------------------------------------------------------------------------
+  | Initial page data
+  |--------------------------------------------------------------------------
+  */
+
+  useEffect(() => {
+    if (!permissionsLoaded || !canViewSales) return;
+
+    let cancelled = false;
+
+    async function initialize() {
+      setLoadingWarehouses(true);
+
+      const results = await Promise.allSettled([
+        loadWarehouses(),
+        canCreateSale ? loadInvoices("") : Promise.resolve(),
+        loadHistory(""),
+      ]);
 
       if (cancelled) return;
 
-      const userPermissions = data.permissions || [];
-
-      setPermissions(userPermissions);
-
-      const canView = userPermissions.some(
-        (permission) =>
-          permission.module_key === "sales" &&
-          permission.action === "view"
-      );
-
-      const canCreate = userPermissions.some(
-        (permission) =>
-          permission.module_key === "sales" &&
-          permission.action === "create"
-      );
-
-      if (canView && !canCreate) {
-        setActiveTab("history");
+      if (results[0].status === "rejected") {
+        setError(
+          results[0].reason?.message || "Unable to load warehouses."
+        );
       }
-    } catch (err) {
-      if (!cancelled) {
-        setError(err.message || "Unable to load permissions.");
-      }
-    } finally {
-      if (!cancelled) {
-        setPermissionsLoaded(true);
-      }
-    }
-  }
 
-  loadPermissions();
-
-  return () => {
-    cancelled = true;
-  };
-}, []);
-
-/*
-|--------------------------------------------------------------------------
-| Initial page data
-|--------------------------------------------------------------------------
-*/
-
-useEffect(() => {
-  if (!permissionsLoaded || !canViewSales) return;
-
-  let cancelled = false;
-
-  async function initialize() {
-    setLoadingWarehouses(true);
-
-    const results = await Promise.allSettled([
-      loadWarehouses(),
-      canCreateSale ? loadInvoices("") : Promise.resolve(),
-      loadHistory(""),
-    ]);
-
-    if (cancelled) return;
-
-    if (results[0].status === "rejected") {
-      setError(
-        results[0].reason?.message || "Unable to load warehouses."
-      );
+      setLoadingWarehouses(false);
     }
 
-    setLoadingWarehouses(false);
-  }
+    initialize();
 
-  initialize();
-
-  return () => {
-    cancelled = true;
-  };
-}, [
-  permissionsLoaded,
-  canViewSales,
-  canCreateSale,
-  loadWarehouses,
-  loadInvoices,
-  loadHistory,
-]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    permissionsLoaded,
+    canViewSales,
+    canCreateSale,
+    loadWarehouses,
+    loadInvoices,
+    loadHistory,
+  ]);
 
   /*
   |--------------------------------------------------------------------------
@@ -362,22 +362,22 @@ useEffect(() => {
   */
 
   function openNewReturnTab() {
-  if (!canCreateSale) {
-    setError("You do not have permission to create sales returns.");
-    return;
+    if (!canCreateSale) {
+      setError("You do not have permission to create sales returns.");
+      return;
+    }
+
+    setActiveTab("new");
+    setError("");
+    setNotice("");
+
+    setSelectedInvoice(null);
+    setInvoiceItems([]);
+    setSelections({});
+    setInvoiceSearch("");
+
+    loadInvoices("");
   }
-
-  setActiveTab("new");
-  setError("");
-  setNotice("");
-
-  setSelectedInvoice(null);
-  setInvoiceItems([]);
-  setSelections({});
-  setInvoiceSearch("");
-
-  loadInvoices("");
-}
 
   function searchInvoices(event) {
     event.preventDefault();
@@ -393,9 +393,9 @@ useEffect(() => {
   async function openWarehouseModal() {
 
     if (!canViewSales) {
-  setError("You do not have permission to access sales returns.");
-  return;
-}
+      setError("You do not have permission to access sales returns.");
+      return;
+    }
     setError("");
     setNotice("");
 
@@ -566,10 +566,9 @@ useEffect(() => {
     setShowWarehouseModal(false);
 
     setNotice(
-      `Location selected: ${warehouse.name} / ${rack.code} / ${bin.code}. ${
-        targetIds.length
-          ? "The location has been applied to the return products."
-          : "It will be used as the default location when you select an invoice."
+      `Location selected: ${warehouse.name} / ${rack.code} / ${bin.code}. ${targetIds.length
+        ? "The location has been applied to the return products."
+        : "It will be used as the default location when you select an invoice."
       }`
     );
 
@@ -585,9 +584,9 @@ useEffect(() => {
   async function createWarehouseAndLocations(event) {
     event.preventDefault();
     if (!canCreateWarehouse) {
-  setError("You do not have permission to create warehouses.");
-  return;
-}
+      setError("You do not have permission to create warehouses.");
+      return;
+    }
     const name = warehouseForm.name.trim();
     const code = warehouseForm.code.trim().toUpperCase();
     const address = warehouseForm.address.trim();
@@ -991,9 +990,9 @@ useEffect(() => {
   async function submitReturn(event) {
     event.preventDefault();
     if (!canCreateSale) {
-  setError("You do not have permission to create sales returns.");
-  return;
-}
+      setError("You do not have permission to create sales returns.");
+      return;
+    }
     if (!selectedInvoice) {
       setError("Select an original invoice first.");
       return;
@@ -1103,31 +1102,31 @@ useEffect(() => {
 |--------------------------------------------------------------------------
 */
 
-if (!permissionsLoaded) {
-  return (
-    <div className="flex min-h-[300px] items-center justify-center p-6">
-      <p className="text-sm font-medium text-slate-500">
-        Loading permissions...
-      </p>
-    </div>
-  );
-}
+  if (!permissionsLoaded) {
+    return (
+      <div className="flex min-h-[300px] items-center justify-center p-6">
+        <p className="text-sm font-medium text-slate-500">
+          Loading permissions...
+        </p>
+      </div>
+    );
+  }
 
-if (!canViewSales) {
-  return (
-    <div className="m-4 rounded-xl border border-red-200 bg-red-50 p-6 md:m-6">
-      <h2 className="text-lg font-bold text-red-800">
-        Access Denied
-      </h2>
-      <p className="mt-2 text-sm text-red-700">
-        You do not have permission to view Sales Returns.
-        Contact your administrator to request access.
-      </p>
-    </div>
-  );
-}
+  if (!canViewSales) {
+    return (
+      <div className="m-4 rounded-xl border border-red-200 bg-red-50 p-6 md:m-6">
+        <h2 className="text-lg font-bold text-red-800">
+          Access Denied
+        </h2>
+        <p className="mt-2 text-sm text-red-700">
+          You do not have permission to view Sales Returns.
+          Contact your administrator to request access.
+        </p>
+      </div>
+    );
+  }
 
-return (
+  return (
     <div className="space-y-6 p-4 md:p-6">
       {/* Header */}
 
@@ -1144,25 +1143,24 @@ return (
 
         <div className="flex flex-wrap gap-2">
           <Link
-  href="/dashboard/sales"
-  className={`${buttonClass} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
->
-  Back to Sales
-</Link>
+            href="/dashboard/sales"
+            className={`${buttonClass} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
+          >
+            Back to Sales
+          </Link>
 
           {canCreateSale && (
-  <button
-    type="button"
-    onClick={openNewReturnTab}
-    className={`${buttonClass} ${
-      activeTab === "new"
-        ? "bg-black text-white"
-        : "border border-slate-300 bg-white text-slate-700"
-    }`}
-  >
-    New Return
-  </button>
-)}
+            <button
+              type="button"
+              onClick={openNewReturnTab}
+              className={`${buttonClass} ${activeTab === "new"
+                  ? "bg-black text-white"
+                  : "border border-slate-300 bg-white text-slate-700"
+                }`}
+            >
+              New Return
+            </button>
+          )}
 
           {/* <button
             type="button"
@@ -1490,14 +1488,21 @@ return (
                             </td>
 
                             <td className="px-3 py-3">
-                              <p className="font-semibold text-slate-900">
-                                {item.product_name}
-                              </p>
+  <p className="font-semibold text-slate-900">
+    {item.product_name}
+  </p>
 
-                              <p className="mt-1 text-xs text-slate-500">
-                                SKU: {item.sku}
-                              </p>
-                            </td>
+  <p className="mt-1 text-xs text-slate-500">
+    SKU: {item.sku || "-"}
+  </p>
+
+  <p className="mt-1 text-xs text-slate-500">
+    Barcode:{" "}
+    <span className="font-medium text-slate-700">
+      {item.barcode || "-"}
+    </span>
+  </p>
+</td>
 
                             <td className="px-3 py-3">
                               {item.sold_quantity}
@@ -1722,11 +1727,11 @@ return (
                   <button
                     type="submit"
                     disabled={
-  !canCreateSale ||
-  submitting ||
-  selectedItems.length === 0 ||
-  !reason.trim()
-}
+                      !canCreateSale ||
+                      submitting ||
+                      selectedItems.length === 0 ||
+                      !reason.trim()
+                    }
                     className={`${buttonClass} bg-black px-6 text-white`}
                   >
                     {submitting
@@ -1912,30 +1917,28 @@ return (
                     setWarehouseMode("existing");
                     setError("");
                   }}
-                  className={`rounded-lg border px-3 py-3 text-sm font-semibold ${
-                    warehouseMode === "existing"
+                  className={`rounded-lg border px-3 py-3 text-sm font-semibold ${warehouseMode === "existing"
                       ? "border-black bg-black text-white"
                       : "border-slate-300 bg-white text-slate-700"
-                  }`}
+                    }`}
                 >
                   Select Existing Warehouse
                 </button>
                 {canCreateWarehouse && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWarehouseMode("create");
-                    setError("");
-                  }}
-                  className={`rounded-lg border px-3 py-3 text-sm font-semibold ${
-                    warehouseMode === "create"
-                      ? "border-black bg-black text-white"
-                      : "border-slate-300 bg-white text-slate-700"
-                  }`}
-                >
-                  Create New Warehouse
-                </button>
-              )}</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWarehouseMode("create");
+                      setError("");
+                    }}
+                    className={`rounded-lg border px-3 py-3 text-sm font-semibold ${warehouseMode === "create"
+                        ? "border-black bg-black text-white"
+                        : "border-slate-300 bg-white text-slate-700"
+                      }`}
+                  >
+                    Create New Warehouse
+                  </button>
+                )}</div>
 
               {/* Existing warehouse selection */}
 

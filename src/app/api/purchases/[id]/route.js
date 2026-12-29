@@ -36,7 +36,8 @@ export async function GET(request, { params }) {
        FROM inventory_purchases p
        INNER JOIN inventory_vendors v ON v.id = p.vendor_id
        INNER JOIN warehouses w ON w.id = p.warehouse_id
-       WHERE p.id = ? LIMIT 1`,
+       WHERE p.id = ?
+       LIMIT 1`,
       [id]
     );
 
@@ -54,21 +55,37 @@ export async function GET(request, { params }) {
     if (warehouseAccess) return warehouseAccess;
 
     const [itemsResult, paymentsResult] = await Promise.all([
+      // Purchase items including product barcode
       pool.query(
-        `SELECT pi.*, ip.sku, ip.name AS product_name,
-                b.code AS bin_code, r.code AS rack_code
+        `SELECT
+            pi.*,
+            ip.sku,
+            ip.barcode,
+            ip.name AS product_name,
+            b.code AS bin_code,
+            r.code AS rack_code
          FROM inventory_purchase_items pi
-         INNER JOIN inventory_products ip ON ip.id = pi.product_id
-         INNER JOIN warehouse_bins b ON b.id = pi.bin_id
-         INNER JOIN warehouse_racks r ON r.id = b.rack_id
+         INNER JOIN inventory_products ip
+           ON ip.id = pi.product_id
+         INNER JOIN warehouse_bins b
+           ON b.id = pi.bin_id
+         INNER JOIN warehouse_racks r
+           ON r.id = b.rack_id
          WHERE pi.purchase_id = ?
          ORDER BY pi.id`,
         [id]
       ),
 
+      // Purchase payment history
       pool.query(
-        `SELECT id, payment_date, amount, payment_method,
-                reference, notes, created_at
+        `SELECT
+            id,
+            payment_date,
+            amount,
+            payment_method,
+            reference,
+            notes,
+            created_at
          FROM inventory_purchase_payments
          WHERE purchase_id = ?
          ORDER BY payment_date DESC, id DESC`,
@@ -313,9 +330,16 @@ export async function PATCH(request, { params }) {
       const movement = await conn.query(
         `INSERT INTO inventory_stock_movements
           (
-            product_id, warehouse_id, movement_type,
-            quantity_change, quantity_before, quantity_after,
-            reference, notes, created_by, request_key
+            product_id,
+            warehouse_id,
+            movement_type,
+            quantity_change,
+            quantity_before,
+            quantity_after,
+            reference,
+            notes,
+            created_by,
+            request_key
           )
          VALUES (?, ?, 'ISSUE', ?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -339,9 +363,9 @@ export async function PATCH(request, { params }) {
       );
     }
 
-    // -------------------------------------------------------
+    // -----------------------------------------------------
     // CANCEL PURCHASE
-    // -------------------------------------------------------
+    // -----------------------------------------------------
 
     await conn.query(
       `UPDATE inventory_purchases

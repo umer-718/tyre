@@ -1,6 +1,5 @@
 
 import { NextResponse } from "next/server";
-
 import pool from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
@@ -31,61 +30,31 @@ function validDate(value) {
 }
 
 function validPage(value) {
-  return (
-    Number.isSafeInteger(value) &&
-    value > 0
-  );
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 /* =========================================================
    GET SALES INVOICE REPORT
-=========================================================
 
-GET /api/sales/invoices/report
+   GET /api/sales/invoices
 
-Query parameters:
-- search
-- from
-- to
-- status
-- page
-- limit
+   Search:
+   - Invoice number
+   - Customer name / phone / email
+   - Product name
+   - SKU
+   - Barcode
 
-All authenticated users can view all invoices.
-Warehouse assignment does not restrict historical visibility.
-
-Search supports:
-- Invoice number
-- Customer name
-- Customer phone
-- Customer email
-- Product name
-- Product SKU
-- Product barcode
-
+   All authenticated users can view historical invoices.
 ========================================================= */
 
 export async function GET(request) {
   try {
-    /* =====================================================
-       AUTHENTICATION
-
-       All authenticated roles can view invoices.
-       No inventory.view permission is required here.
-    ===================================================== */
-
     const user = await getCurrentUser();
 
     if (!user) {
-      return errorResponse(
-        "Authentication required.",
-        401
-      );
+      return errorResponse("Authentication required.", 401);
     }
-
-    /* =====================================================
-       QUERY PARAMETERS
-    ===================================================== */
 
     const { searchParams } = new URL(request.url);
 
@@ -113,13 +82,10 @@ export async function GET(request) {
       searchParams.get("limit") || 25
     );
 
-    const page = validPage(pageValue)
-      ? pageValue
-      : 1;
+    const page = validPage(pageValue) ? pageValue : 1;
 
     const limit =
-      Number.isSafeInteger(limitValue) &&
-      limitValue > 0
+      Number.isSafeInteger(limitValue) && limitValue > 0
         ? Math.min(limitValue, 100)
         : 25;
 
@@ -130,9 +96,7 @@ export async function GET(request) {
     ===================================================== */
 
     if (!validDate(from) || !validDate(to)) {
-      return errorResponse(
-        "Invalid date filter."
-      );
+      return errorResponse("Invalid date filter.");
     }
 
     if (from && to && from > to) {
@@ -141,53 +105,41 @@ export async function GET(request) {
       );
     }
 
-    if (
-      status &&
-      !["COMPLETED", "VOIDED"].includes(status)
-    ) {
-      return errorResponse(
-        "Invalid invoice status."
-      );
+    const allowedStatuses = [
+      "COMPLETED",
+      "VOIDED",
+      "PAID",
+      "PENDING",
+      "PARTIAL",
+      "CANCELLED",
+      "VOID",
+    ];
+
+    if (status && !allowedStatuses.includes(status)) {
+      return errorResponse("Invalid invoice status.");
     }
 
     /* =====================================================
-       FILTER CONDITIONS
-
-       No warehouse-access condition is applied.
+       FILTERS
     ===================================================== */
 
     const conditions = [];
     const values = [];
 
     if (from) {
-      conditions.push(
-        "DATE(s.sale_date) >= ?"
-      );
-
+      conditions.push("DATE(s.sale_date) >= ?");
       values.push(from);
     }
 
     if (to) {
-      conditions.push(
-        "DATE(s.sale_date) <= ?"
-      );
-
+      conditions.push("DATE(s.sale_date) <= ?");
       values.push(to);
     }
 
     if (status) {
-      conditions.push(
-        "s.status = ?"
-      );
-
+      conditions.push("UPPER(s.status) = ?");
       values.push(status);
     }
-
-    /* =====================================================
-       SEARCH FILTER
-
-       Barcode search added to product search.
-    ===================================================== */
 
     if (search) {
       conditions.push(`
@@ -199,14 +151,10 @@ export async function GET(request) {
 
           OR EXISTS (
             SELECT 1
-
             FROM inventory_sale_items search_si
-
             INNER JOIN inventory_products search_p
               ON search_p.id = search_si.product_id
-
             WHERE search_si.sale_id = s.id
-
               AND (
                 search_p.name LIKE ?
                 OR search_p.sku LIKE ?
@@ -234,30 +182,24 @@ export async function GET(request) {
       : "";
 
     /* =====================================================
-       TOTAL RECORD COUNT
+       TOTAL COUNT
     ===================================================== */
 
     const countResult = await pool.query(
       `
-        SELECT
-          COUNT(*) AS total
-
+        SELECT COUNT(*) AS total
         FROM inventory_sales s
-
         ${whereSQL}
       `,
       values
     );
 
     const totalRecords = Number(
-      countResult.rows[0]?.total || 0
+      countResult.rows?.[0]?.total || 0
     );
 
     /* =====================================================
-       INVOICE SUMMARY
-
-       Tax is not included because the current invoice
-       creation code does not store a tax field.
+       SUMMARY
     ===================================================== */
 
     const summaryResult = await pool.query(
@@ -265,28 +207,19 @@ export async function GET(request) {
         SELECT
           COUNT(*) AS total_invoices,
 
-          COALESCE(
-            SUM(s.subtotal),
-            0
-          ) AS total_subtotal,
+          COALESCE(SUM(s.subtotal), 0)
+            AS total_subtotal,
 
-          COALESCE(
-            SUM(s.discount_total),
-            0
-          ) AS total_discount,
+          COALESCE(SUM(s.discount_total), 0)
+            AS total_discount,
 
-          COALESCE(
-            SUM(s.grand_total),
-            0
-          ) AS total_sales,
+          COALESCE(SUM(s.grand_total), 0)
+            AS total_sales,
 
-          COALESCE(
-            AVG(s.grand_total),
-            0
-          ) AS average_invoice
+          COALESCE(AVG(s.grand_total), 0)
+            AS average_invoice
 
         FROM inventory_sales s
-
         ${whereSQL}
       `,
       values
@@ -294,8 +227,6 @@ export async function GET(request) {
 
     /* =====================================================
        INVOICE LIST
-
-       All invoice items and warehouse names are included.
     ===================================================== */
 
     const invoiceResult = await pool.query(
@@ -317,10 +248,8 @@ export async function GET(request) {
 
           COUNT(DISTINCT si.id) AS item_count,
 
-          COALESCE(
-            SUM(si.quantity),
-            0
-          ) AS total_quantity,
+          COALESCE(SUM(si.quantity), 0)
+            AS total_quantity,
 
           GROUP_CONCAT(
             DISTINCT w.name
@@ -359,20 +288,15 @@ export async function GET(request) {
 
         LIMIT ? OFFSET ?
       `,
-      [
-        ...values,
-        limit,
-        offset,
-      ]
+      [...values, limit, offset]
     );
 
     const invoices = invoiceResult.rows || [];
 
     /* =====================================================
-       LINE ITEMS FOR DISPLAYED INVOICES
+       ITEMS FOR DISPLAYED INVOICES
 
-       Barcode is included in invoice item response.
-       No warehouse filtering is applied.
+       Barcode is returned for popup and PDF.
     ===================================================== */
 
     let items = [];
@@ -382,7 +306,7 @@ export async function GET(request) {
         (invoice) => invoice.id
       );
 
-      const invoicePlaceholders = invoiceIds
+      const placeholders = invoiceIds
         .map(() => "?")
         .join(", ");
 
@@ -419,9 +343,7 @@ export async function GET(request) {
           LEFT JOIN warehouse_bins b
             ON b.id = si.bin_id
 
-          WHERE si.sale_id IN (
-            ${invoicePlaceholders}
-          )
+          WHERE si.sale_id IN (${placeholders})
 
           ORDER BY
             si.sale_id DESC,
@@ -434,20 +356,15 @@ export async function GET(request) {
     }
 
     /* =====================================================
-       FORMAT SUMMARY
-    ===================================================== */
-
-    const summary = summaryResult.rows[0] || {};
-
-    /* =====================================================
        RESPONSE
     ===================================================== */
+
+    const summary = summaryResult.rows?.[0] || {};
 
     return NextResponse.json({
       success: true,
 
       invoices,
-
       items,
 
       summary: {
@@ -476,16 +393,11 @@ export async function GET(request) {
         page,
         limit,
         totalRecords,
-        totalPages: Math.ceil(
-          totalRecords / limit
-        ),
+        totalPages: Math.ceil(totalRecords / limit),
       },
     });
   } catch (error) {
-    console.error(
-      "Sales invoices report GET error:",
-      error
-    );
+    console.error("Sales invoices report GET error:", error);
 
     return errorResponse(
       "Unable to load sales invoices report.",

@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 
 import pool from "@/lib/db";
@@ -22,17 +23,10 @@ function validDate(value) {
 
 export async function GET(request) {
   try {
-    // -------------------------------------------------------
-    // PURCHASE VIEW PERMISSION
-    // -------------------------------------------------------
-
     const access = await requirePermission("purchases", "view");
 
     if (access.response) return access.response;
-
-    if (!access.user) {
-      return errorResponse("Unauthorized.", 401);
-    }
+    if (!access.user) return errorResponse("Unauthorized.", 401);
 
     const { searchParams } = new URL(request.url);
 
@@ -41,9 +35,7 @@ export async function GET(request) {
     const from = String(searchParams.get("from") || "").trim();
     const to = String(searchParams.get("to") || "").trim();
 
-    const settlement = String(
-      searchParams.get("settlement") || "ALL"
-    )
+    const settlement = String(searchParams.get("settlement") || "ALL")
       .trim()
       .toUpperCase();
 
@@ -51,9 +43,7 @@ export async function GET(request) {
     const limitValue = Number(searchParams.get("limit") || 20);
 
     const page =
-      Number.isSafeInteger(pageValue) && pageValue > 0
-        ? pageValue
-        : 1;
+      Number.isSafeInteger(pageValue) && pageValue > 0 ? pageValue : 1;
 
     const limit =
       Number.isSafeInteger(limitValue) && limitValue > 0
@@ -61,10 +51,6 @@ export async function GET(request) {
         : 20;
 
     const offset = (page - 1) * limit;
-
-    // -------------------------------------------------------
-    // VALIDATION
-    // -------------------------------------------------------
 
     if (from && !validDate(from)) {
       return errorResponse("Invalid from date.");
@@ -89,111 +75,7 @@ export async function GET(request) {
       return errorResponse("Invalid settlement filter.");
     }
 
-    // -------------------------------------------------------
-    // WAREHOUSE ACCESS
-    // -------------------------------------------------------
-
     const accessible = await getAccessibleWarehouseIds(access.user);
-
-    const conditions = ["1 = 1"];
-    const values = [];
-
-    if (Array.isArray(accessible)) {
-      if (!accessible.length) {
-        conditions.push("1 = 0");
-      } else {
-        conditions.push(
-          `pr.warehouse_id IN (${placeholders(accessible)})`
-        );
-
-        values.push(...accessible);
-      }
-    }
-
-    // -------------------------------------------------------
-    // DATE FILTERS
-    // -------------------------------------------------------
-
-    if (from) {
-      conditions.push("DATE(pr.return_date) >= ?");
-      values.push(from);
-    }
-
-    if (to) {
-      conditions.push("DATE(pr.return_date) <= ?");
-      values.push(to);
-    }
-
-    // -------------------------------------------------------
-    // SETTLEMENT FILTER
-    // -------------------------------------------------------
-
-    if (settlement !== "ALL") {
-      conditions.push("UPPER(pr.settlement) = ?");
-      values.push(settlement);
-    }
-
-    // -------------------------------------------------------
-    // SEARCH
-    // Supports:
-    // Return number
-    // Purchase invoice
-    // Supplier invoice
-    // Supplier name
-    // Return reason
-    // Settlement
-    // Notes
-    // Product name
-    // SKU
-    // Barcode
-    // -------------------------------------------------------
-
-    if (search) {
-      const term = `%${search}%`;
-
-      conditions.push(`
-        (
-          pr.return_number LIKE ?
-          OR p.invoice_number LIKE ?
-          OR p.supplier_invoice_number LIKE ?
-          OR v.company_name LIKE ?
-          OR pr.reason LIKE ?
-          OR pr.settlement LIKE ?
-          OR pr.notes LIKE ?
-
-          OR EXISTS (
-            SELECT 1
-            FROM inventory_purchase_return_items search_ri
-
-            INNER JOIN inventory_products search_product
-              ON search_product.id = search_ri.product_id
-
-            WHERE search_ri.return_id = pr.id
-
-              AND (
-                search_product.name LIKE ?
-                OR search_product.sku LIKE ?
-                OR search_product.barcode LIKE ?
-              )
-          )
-        )
-      `);
-
-      values.push(
-        term, // Return number
-        term, // Purchase invoice
-        term, // Supplier invoice
-        term, // Supplier name
-        term, // Reason
-        term, // Settlement
-        term, // Notes
-        term, // Product name
-        term, // SKU
-        term  // Barcode
-      );
-    }
-
-    const whereSQL = `WHERE ${conditions.join(" AND ")}`;
 
     // -------------------------------------------------------
     // INDIVIDUAL RETURN DETAILS
@@ -216,12 +98,10 @@ export async function GET(request) {
           detailConditions.push(
             `pr.warehouse_id IN (${placeholders(accessible)})`
           );
-
           detailValues.push(...accessible);
         }
       }
 
-      // Return header
       const headerResult = await pool.query(
         `
           SELECT
@@ -274,7 +154,7 @@ export async function GET(request) {
         );
       }
 
-      // Return items, including product barcode
+      // Barcode is returned separately for every returned product.
       const itemsResult = await pool.query(
         `
           SELECT
@@ -290,7 +170,7 @@ export async function GET(request) {
 
             product.name AS product_name,
             product.sku,
-            product.barcode,
+            COALESCE(product.barcode, '') AS barcode,
 
             w.name AS warehouse_name,
 
@@ -326,21 +206,96 @@ export async function GET(request) {
     }
 
     // -------------------------------------------------------
+    // REPORT FILTERS
+    // -------------------------------------------------------
+
+    const conditions = ["1 = 1"];
+    const values = [];
+
+    if (Array.isArray(accessible)) {
+      if (!accessible.length) {
+        conditions.push("1 = 0");
+      } else {
+        conditions.push(
+          `pr.warehouse_id IN (${placeholders(accessible)})`
+        );
+        values.push(...accessible);
+      }
+    }
+
+    if (from) {
+      conditions.push("DATE(pr.return_date) >= ?");
+      values.push(from);
+    }
+
+    if (to) {
+      conditions.push("DATE(pr.return_date) <= ?");
+      values.push(to);
+    }
+
+    if (settlement !== "ALL") {
+      conditions.push("UPPER(pr.settlement) = ?");
+      values.push(settlement);
+    }
+
+    if (search) {
+      const term = `%${search}%`;
+
+      conditions.push(`
+        (
+          pr.return_number LIKE ?
+          OR p.invoice_number LIKE ?
+          OR p.supplier_invoice_number LIKE ?
+          OR v.company_name LIKE ?
+          OR pr.reason LIKE ?
+          OR pr.settlement LIKE ?
+          OR pr.notes LIKE ?
+
+          OR EXISTS (
+            SELECT 1
+            FROM inventory_purchase_return_items search_ri
+
+            INNER JOIN inventory_products search_product
+              ON search_product.id = search_ri.product_id
+
+            WHERE search_ri.return_id = pr.id
+              AND (
+                search_product.name LIKE ?
+                OR search_product.sku LIKE ?
+                OR search_product.barcode LIKE ?
+              )
+          )
+        )
+      `);
+
+      values.push(
+        term,
+        term,
+        term,
+        term,
+        term,
+        term,
+        term,
+        term,
+        term,
+        term
+      );
+    }
+
+    const whereSQL = `WHERE ${conditions.join(" AND ")}`;
+
+    // -------------------------------------------------------
     // REPORT COUNT
     // -------------------------------------------------------
 
     const countResult = await pool.query(
       `
         SELECT COUNT(*) AS total
-
         FROM inventory_purchase_returns pr
-
         INNER JOIN inventory_purchases p
           ON p.id = pr.purchase_id
-
         INNER JOIN inventory_vendors v
           ON v.id = pr.vendor_id
-
         ${whereSQL}
       `,
       values
@@ -369,7 +324,6 @@ export async function GET(request) {
       values
     );
 
-    // Use the same filters for the returned-item quantity.
     const quantityWhereSQL = whereSQL
       .replaceAll("pr.", "summary_pr.")
       .replaceAll("p.", "summary_p.")
@@ -418,7 +372,6 @@ export async function GET(request) {
           p.currency,
 
           v.company_name AS supplier_name,
-
           w.name AS warehouse_name,
 
           (
@@ -453,19 +406,12 @@ export async function GET(request) {
       [...values, limit, offset]
     );
 
-    // -------------------------------------------------------
-    // RESPONSE
-    // -------------------------------------------------------
-
     const total = Number(getRows(countResult)[0]?.total || 0);
-
     const summary = getRows(summaryResult)[0] || {};
-
     const quantitySummary = getRows(quantityResult)[0] || {};
 
     return NextResponse.json({
       success: true,
-
       returns: getRows(historyResult),
 
       summary: {

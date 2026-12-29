@@ -1,16 +1,17 @@
 
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+
+const PRODUCTS_PER_PAGE = 40;
 
 const inputClass =
   "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 function formatQuantity(value) {
   const number = Number(value ?? 0);
-  return Number.isFinite(number) ? number.toFixed(3) : "0";
+  return Number.isFinite(number) ? number.toFixed(3) : "0.000";
 }
 
 function formatPrice(value, currency = "USD") {
@@ -52,6 +53,10 @@ function getLocations(row) {
 
 function getProductName(row) {
   return row.product_name || row.name || "Unnamed product";
+}
+
+function getProductId(row) {
+  return String(row.product_id || row.id || "");
 }
 
 function getProductImage(row) {
@@ -210,10 +215,17 @@ function LocationList({ row }) {
 
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
             <span>
-              Rack: <strong className="text-slate-700">{location.rack || "-"}</strong>
+              Rack:{" "}
+              <strong className="text-slate-700">
+                {location.rack || "-"}
+              </strong>
             </span>
+
             <span>
-              Bin: <strong className="text-slate-700">{location.bin || "-"}</strong>
+              Bin:{" "}
+              <strong className="text-slate-700">
+                {location.bin || "-"}
+              </strong>
             </span>
           </div>
 
@@ -237,20 +249,18 @@ function LoadingSkeleton() {
           className="flex animate-pulse items-center gap-4 rounded-xl border border-slate-100 p-4"
         >
           <div className="h-14 w-14 rounded-xl bg-slate-100" />
+
           <div className="flex-1 space-y-2">
             <div className="h-4 w-1/3 rounded bg-slate-100" />
             <div className="h-3 w-1/4 rounded bg-slate-100" />
           </div>
+
           <div className="hidden h-10 w-28 rounded bg-slate-100 sm:block" />
         </div>
       ))}
     </div>
   );
 }
-
-/* =========================================================
-   EMPTY STATE
-========================================================= */
 
 function EmptyState({ search, warehouseId }) {
   const filtered = Boolean(search || warehouseId);
@@ -287,7 +297,6 @@ function StockTable({ rows, loading, search, warehouseId }) {
 
   return (
     <>
-      {/* Desktop table */}
       <div className="hidden overflow-x-auto xl:block">
         <table className="w-full min-w-[1450px] border-collapse text-left text-sm">
           <thead>
@@ -308,16 +317,18 @@ function StockTable({ rows, loading, search, warehouseId }) {
           <tbody className="divide-y divide-slate-100">
             {rows.map((row, index) => (
               <tr
-                key={`${row.product_id || row.id || "product"}-${row.warehouse_id || "all"}-${index}`}
+                key={`${getProductId(row)}-${row.warehouse_id || "all"}-${index}`}
                 className="transition hover:bg-blue-50/30"
               >
                 <td className="px-5 py-4">
                   <div className="flex min-w-[230px] items-center gap-3">
                     <ProductImage row={row} />
+
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-800">
                         {getProductName(row)}
                       </p>
+
                       <p className="mt-1 line-clamp-2 max-w-[250px] text-xs leading-5 text-slate-400">
                         {row.description || "No description available"}
                       </p>
@@ -366,11 +377,10 @@ function StockTable({ rows, loading, search, warehouseId }) {
         </table>
       </div>
 
-      {/* Tablet and mobile cards */}
       <div className="space-y-3 p-3 xl:hidden">
         {rows.map((row, index) => (
           <article
-            key={`${row.product_id || row.id || "product"}-${row.warehouse_id || "all"}-${index}`}
+            key={`${getProductId(row)}-${row.warehouse_id || "all"}-${index}`}
             className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
           >
             <div className="flex items-start gap-3">
@@ -381,11 +391,15 @@ function StockTable({ rows, loading, search, warehouseId }) {
                   <h3 className="font-bold text-slate-900">
                     {getProductName(row)}
                   </h3>
+
                   <StatusBadge active={isActive(row)} />
                 </div>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  SKU: <strong className="text-slate-700">{row.sku || "-"}</strong>
+                  SKU:{" "}
+                  <strong className="text-slate-700">
+                    {row.sku || "-"}
+                  </strong>
                 </p>
 
                 <p className="mt-1 text-xs text-slate-500">
@@ -409,12 +423,14 @@ function StockTable({ rows, loading, search, warehouseId }) {
               <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
                 Warehouse Locations
               </p>
+
               <LocationList row={row} />
             </div>
 
             <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-3">
               <StockValue label="Unallocated" value={getStock(row, "unallocated")} />
               <StockValue label="Overallocated" value={getStock(row, "overallocated")} color="red" />
+
               <div className="hidden sm:block">
                 <StockValue label="Available" value={getStock(row, "available")} color="green" />
               </div>
@@ -431,19 +447,23 @@ function StockTable({ rows, loading, search, warehouseId }) {
 ========================================================= */
 
 export default function WarehouseStockReportPage() {
+  const router = useRouter();
+  const searchContainerRef = useRef(null);
+
   const [rows, setRows] = useState([]);
+  const [allProducts, setAllProducts] = useState([]);
   const [totals, setTotals] = useState({});
   const [warehouses, setWarehouses] = useState([]);
 
   const [warehouseId, setWarehouseId] = useState("");
   const [search, setSearch] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [warehousesLoading, setWarehousesLoading] = useState(true);
-  const router = useRouter();
 
   const activeWarehouses = useMemo(
     () =>
@@ -454,6 +474,67 @@ export default function WarehouseStockReportPage() {
       ),
     [warehouses]
   );
+
+  /* =====================================================
+     PRODUCT DROPDOWN OPTIONS
+     Preserve original API ordering.
+  ===================================================== */
+
+  const productOptions = useMemo(() => {
+    const unique = new Map();
+
+    for (const product of allProducts) {
+      const id = getProductId(product);
+
+      if (!id || unique.has(id)) continue;
+
+      unique.set(id, product);
+    }
+
+    return Array.from(unique.values());
+  }, [allProducts]);
+
+  const filteredProductOptions = useMemo(() => {
+    const term = search.trim().toLowerCase();
+
+    if (!term) return productOptions;
+
+    return productOptions.filter((product) => {
+      const searchable = [
+        getProductName(product),
+        product.sku,
+        product.barcode,
+        product.brand,
+        product.category,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+
+      return searchable.includes(term);
+    });
+  }, [productOptions, search]);
+
+  /* =====================================================
+     CLOSE DROPDOWN WHEN CLICKING OUTSIDE
+  ===================================================== */
+
+  useEffect(() => {
+    function handleOutsideClick(event) {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target)
+      ) {
+        setDropdownOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+    };
+  }, []);
 
   /* =====================================================
      DEBOUNCED SEARCH
@@ -541,8 +622,15 @@ export default function WarehouseStockReportPage() {
         throw new Error(data.message || "Unable to load report.");
       }
 
-      setRows(Array.isArray(data.rows) ? data.rows : []);
+      const reportRows = Array.isArray(data.rows) ? data.rows : [];
+
+      setRows(reportRows);
       setTotals(data.totals || {});
+
+      // Preserve the complete initial unfiltered product list.
+      if (!appliedSearch && !warehouseId) {
+        setAllProducts(reportRows);
+      }
     } catch (err) {
       setError(err.message || "Unable to load warehouse stock report.");
       setRows([]);
@@ -555,6 +643,24 @@ export default function WarehouseStockReportPage() {
   useEffect(() => {
     loadReport();
   }, [loadReport]);
+
+  /* =====================================================
+     SELECT PRODUCT FROM DROPDOWN
+  ===================================================== */
+
+  function selectProduct(product) {
+    const value = product.sku || getProductName(product);
+
+    setSearch(value);
+    setAppliedSearch(value);
+    setDropdownOpen(false);
+  }
+
+  function clearSearch() {
+    setSearch("");
+    setAppliedSearch("");
+    setDropdownOpen(false);
+  }
 
   /* =====================================================
      CSV EXPORT
@@ -611,7 +717,6 @@ export default function WarehouseStockReportPage() {
       const escapeCSV = (value) => {
         let text = String(value ?? "");
 
-        // Prevent spreadsheet formula execution for text fields.
         if (/^[=+\-@\t\r]/.test(text)) {
           text = `'${text}`;
         }
@@ -643,6 +748,20 @@ export default function WarehouseStockReportPage() {
     } finally {
       setExporting(false);
     }
+  }
+
+  /* =====================================================
+     PDF PRINT / SAVE
+  ===================================================== */
+
+  function exportPDF() {
+    if (!rows.length || loading) return;
+
+    setDropdownOpen(false);
+
+    window.requestAnimationFrame(() => {
+      window.print();
+    });
   }
 
   /* =====================================================
@@ -685,204 +804,640 @@ export default function WarehouseStockReportPage() {
   const hasFilters = Boolean(search || warehouseId);
 
   function clearFilters() {
-    setSearch("");
-    setAppliedSearch("");
+    clearSearch();
     setWarehouseId("");
   }
+
+  const selectedWarehouseName =
+    activeWarehouses.find(
+      (warehouse) => String(warehouse.id) === String(warehouseId)
+    )?.name || "All Active Warehouses";
+
+  /* =====================================================
+     PDF PAGINATION
+     20 UNIQUE PRODUCTS PER PRINT PAGE.
+     ALL LOCATIONS ARE KEPT WITH THEIR PRODUCT.
+  ===================================================== */
+
+  const printablePages = useMemo(() => {
+    const pages = [];
+
+    for (let index = 0; index < rows.length; index += PRODUCTS_PER_PAGE) {
+      pages.push(rows.slice(index, index + PRODUCTS_PER_PAGE));
+    }
+
+    return pages;
+  }, [rows]);
+
+  const reportGeneratedAt = new Date().toLocaleString();
 
   /* =====================================================
      RENDER
   ===================================================== */
 
   return (
-  <main className="min-h-screen bg-slate-50 px-3 py-5 sm:px-5 sm:py-7 lg:px-8">
-    <div className="mx-auto max-w-[1750px] space-y-6">
+    <>
+      {/* =================================================
+          PRINT-ONLY PDF REPORT
+      ================================================= */}
 
-      {/* Back to Inventory */}
-      <div>
-        <button
-          type="button"
-          onClick={() => router.push("/dashboard/inventory")}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-        >
-          
-          Back to Inventory
-        </button>
+      <div className="print-report">
+  <section className="print-document">
+    <div className="print-header">
+      <h1>TYRE ERP</h1>
+      <h2>Warehouse Stock Report</h2>
+
+      <div className="print-meta">
+        <p><strong>Generated:</strong> {reportGeneratedAt}</p>
+        <p><strong>Warehouse:</strong> {selectedWarehouseName}</p>
+        <p><strong>Product Search:</strong> {appliedSearch || "All products"}</p>
+        <p><strong>Total Products:</strong> {rows.length}</p>
       </div>
+    </div>
 
- 
-        {/* Error */}
-        {error && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3"
-          >
-            <div>
-              <p className="text-sm font-semibold text-rose-800">
-                Unable to complete the request
-              </p>
-              <p className="mt-1 text-sm text-rose-700">{error}</p>
-            </div>
+    <div className="print-summary">
+      {summaryCards.map((card) => (
+        <div className="print-summary-card" key={card.label}>
+          <p>{card.label}</p>
+          <strong>{card.value}</strong>
+        </div>
+      ))}
+    </div>
 
+    <table className="print-table">
+      <thead>
+        <tr>
+          <th>SKU</th>
+          <th>Product</th>
+          <th>Brand</th>
+          <th>Category</th>
+          <th>Price</th>
+          <th>Warehouse</th>
+          <th>Rack</th>
+          <th>Bin</th>
+          <th>Bin Qty</th>
+          <th>Allocated</th>
+          <th>Unallocated</th>
+          <th>Overallocated</th>
+          <th>On Hand</th>
+          <th>Reserved</th>
+          <th>Available</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        {rows.map((row, index) => {
+          const locations = getLocations(row);
+
+          return (
+            <tr key={`${getProductId(row)}-${index}`}>
+              <td>{row.sku || "-"}</td>
+              <td>{getProductName(row)}</td>
+              <td>{row.brand || "-"}</td>
+              <td>{row.category || "-"}</td>
+              <td>{formatPrice(row.regular_price, row.currency)}</td>
+
+              <td>
+                {locations.map((location, i) => (
+                  <div key={i} className="print-location">
+                    {location.warehouse_name || "-"}
+                  </div>
+                ))}
+              </td>
+
+              <td>
+                {locations.map((location, i) => (
+                  <div key={i} className="print-location">
+                    {location.rack || "-"}
+                  </div>
+                ))}
+              </td>
+
+              <td>
+                {locations.map((location, i) => (
+                  <div key={i} className="print-location">
+                    {location.bin || "-"}
+                  </div>
+                ))}
+              </td>
+
+              <td>
+                {locations.map((location, i) => (
+                  <div key={i} className="print-location">
+                    {formatQuantity(location.quantity)}
+                  </div>
+                ))}
+              </td>
+
+              <td>{formatQuantity(getStock(row, "allocated"))}</td>
+              <td>{formatQuantity(getStock(row, "unallocated"))}</td>
+              <td>{formatQuantity(getStock(row, "overallocated"))}</td>
+              <td>{formatQuantity(getStock(row, "onHand"))}</td>
+              <td>{formatQuantity(getStock(row, "reserved"))}</td>
+              <td>{formatQuantity(getStock(row, "available"))}</td>
+              <td>{isActive(row) ? "Active" : "Archived"}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+
+    <div className="print-footer">
+      <p>TYRE ERP — Warehouse Stock Report</p>
+      <p>All quantities displayed to three decimal places.</p>
+    </div>
+  </section>
+</div>
+
+      {/* =================================================
+          NORMAL SCREEN REPORT
+      ================================================= */}
+
+      <main className="screen-report min-h-screen bg-slate-50 px-3 py-5 sm:px-5 sm:py-7 lg:px-8">
+        <div className="mx-auto max-w-[1750px] space-y-6">
+
+          <div>
             <button
               type="button"
-              onClick={() => setError("")}
-              className="rounded-lg px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              onClick={() => router.push("/dashboard/inventory")}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
             >
-              Dismiss
+              Back to Inventory
             </button>
           </div>
-        )}
 
-        {/* Summary */}
-        <section>
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Stock Overview
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Key inventory figures for the current report.
-              </p>
-            </div>
-
-            <p className="text-xs text-slate-400">
-              {loading ? "Updating figures..." : "Latest report figures"}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-            {summaryCards.map((card) => (
-              <SummaryCard key={card.label} {...card} />
-            ))}
-          </div>
-        </section>
-
-        {/* Report */}
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
-          {/* Report heading */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Product Stock Details
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Search products and view their warehouse allocations.
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700">
-              {loading ? "Loading..." : `${rows.length} products`}
-            </div>
-          </div>
-
-          {/* Filters */}
-          <div className="border-b border-slate-100 bg-slate-50/70 p-4 sm:p-5">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(230px,1fr)]">
-
+          {error && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3"
+            >
               <div>
-                <label
-                  htmlFor="stock-search"
-                  className="mb-2 block text-sm font-semibold text-slate-700"
-                >
-                  Search products
-                </label>
+                <p className="text-sm font-semibold text-rose-800">
+                  Unable to complete the request
+                </p>
 
-                <div className="relative">
-                  <input
-                    id="stock-search"
-                    type="search"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search by product name, SKU, brand or category..."
-                    className={`${inputClass} pr-10`}
-                  />
+                <p className="mt-1 text-sm text-rose-700">{error}</p>
+              </div>
 
-                  {search && (
-                    <button
-                      type="button"
-                      onClick={() => setSearch("")}
-                      aria-label="Clear search"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
+              <button
+                type="button"
+                onClick={() => setError("")}
+                className="rounded-lg px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
-                <p className="mt-1.5 text-xs text-slate-400">
-                  Search updates automatically as you type.
+          {/* SUMMARY */}
+
+          <section>
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Stock Overview
+                </h2>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Key inventory figures for the current report.
                 </p>
               </div>
 
+              <p className="text-xs text-slate-400">
+                {loading ? "Updating figures..." : "Latest report figures"}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+              {summaryCards.map((card) => (
+                <SummaryCard key={card.label} {...card} />
+              ))}
+            </div>
+          </section>
+
+          {/* REPORT */}
+
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
               <div>
-                <label
-                  htmlFor="warehouse-filter"
-                  className="mb-2 block text-sm font-semibold text-slate-700"
-                >
-                  Filter by warehouse
-                </label>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Product Stock Details
+                </h2>
 
-                <select
-                  id="warehouse-filter"
-                  value={warehouseId}
-                  onChange={(event) => setWarehouseId(event.target.value)}
-                  className={inputClass}
-                  disabled={warehousesLoading}
-                >
-                  <option value="">
-                    {warehousesLoading
-                      ? "Loading warehouses..."
-                      : "All active warehouses"}
-                  </option>
+                <p className="mt-1 text-sm text-slate-500">
+                  Search products and view their warehouse allocations.
+                </p>
+              </div>
 
-                  {activeWarehouses.map((warehouse) => (
-                    <option key={warehouse.id} value={warehouse.id}>
-                      {warehouse.name} ({warehouse.code})
-                    </option>
-                  ))}
-                </select>
+              <div className="rounded-xl bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700">
+                {loading ? "Loading..." : `${rows.length} products`}
               </div>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-slate-400">
-                Stock information is read-only on this report.
+            {/* FILTERS */}
+
+            <div className="border-b border-slate-100 bg-slate-50/70 p-4 sm:p-5">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(230px,1fr)]">
+
+                {/* PRODUCT SEARCH */}
+
+                <div ref={searchContainerRef} className="relative">
+                  <label
+                    htmlFor="stock-search"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    Search products
+                  </label>
+
+                  <div className="relative">
+                    <input
+                      id="stock-search"
+                      type="search"
+                      autoComplete="off"
+                      value={search}
+                      onFocus={() => setDropdownOpen(true)}
+                      onClick={() => setDropdownOpen(true)}
+                      onChange={(event) => {
+                        setSearch(event.target.value);
+                        setDropdownOpen(true);
+                      }}
+                      placeholder="Click to select a product or search by name, SKU, barcode..."
+                      className={`${inputClass} pr-20`}
+                      role="combobox"
+                      aria-expanded={dropdownOpen}
+                      aria-controls="stock-product-options"
+                      aria-autocomplete="list"
+                    />
+
+                    <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                      {search && (
+                        <button
+                          type="button"
+                          onClick={clearSearch}
+                          aria-label="Clear search"
+                          className="rounded-md px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          Clear
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setDropdownOpen((open) => !open)}
+                        aria-label="Toggle product dropdown"
+                        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"
+                      >
+                        <svg
+                          className={`h-4 w-4 transition-transform ${
+                            dropdownOpen ? "rotate-180" : ""
+                          }`}
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <path
+                            fillRule="evenodd"
+                            d="M5.22 7.22a.75.75 0 011.06 0L10 10.94l3.72-3.72a.75.75 0 111.06 1.06l-4.25 4.25a.75.75 0 01-1.06 0L5.22 8.28a.75.75 0 010-1.06z"
+                            clipRule="evenodd"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  {dropdownOpen && (
+                    <div
+                      id="stock-product-options"
+                      role="listbox"
+                      className="absolute left-0 right-0 z-50 mt-2 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl"
+                    >
+                      <div className="sticky top-0 z-10 mb-1 flex items-center justify-between border-b border-slate-100 bg-white px-3 py-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Inventory products
+                        </span>
+
+                        <span className="text-xs text-slate-400">
+                          {filteredProductOptions.length} found
+                        </span>
+                      </div>
+
+                      {productOptions.length === 0 ? (
+                        <p className="px-3 py-6 text-center text-sm text-slate-500">
+                          No products are available in the stock report.
+                        </p>
+                      ) : filteredProductOptions.length === 0 ? (
+                        <p className="px-3 py-6 text-center text-sm text-slate-500">
+                          No products match your search.
+                        </p>
+                      ) : (
+                        filteredProductOptions.map((product) => (
+                          <button
+                            key={getProductId(product)}
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            onClick={() => selectProduct(product)}
+                            className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-blue-50 focus:bg-blue-50 focus:outline-none"
+                          >
+                            <ProductImage row={product} />
+
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-semibold text-slate-800">
+                                {getProductName(product)}
+                              </span>
+
+                              <span className="mt-1 block truncate text-xs text-slate-500">
+                                SKU: {product.sku || "-"}
+                                {" · "}
+                                Barcode: {product.barcode || "-"}
+                              </span>
+
+                              <span className="mt-1 block truncate text-xs text-slate-400">
+                                Brand: {product.brand || "-"}
+                                {" · "}
+                                Category: {product.category || "-"}
+                              </span>
+                            </span>
+
+                            <span className="shrink-0 text-xs font-semibold text-blue-600">
+                              Select
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  <p className="mt-1.5 text-xs text-slate-400">
+                    Click the field to browse products, or type to filter by
+                    name, SKU, barcode, brand or category.
+                  </p>
+                </div>
+
+                {/* WAREHOUSE FILTER */}
+
+                <div>
+                  <label
+                    htmlFor="warehouse-filter"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    Filter by warehouse
+                  </label>
+
+                  <select
+                    id="warehouse-filter"
+                    value={warehouseId}
+                    onChange={(event) => setWarehouseId(event.target.value)}
+                    className={inputClass}
+                    disabled={warehousesLoading}
+                  >
+                    <option value="">
+                      {warehousesLoading
+                        ? "Loading warehouses..."
+                        : "All active warehouses"}
+                    </option>
+
+                    {activeWarehouses.map((warehouse) => (
+                      <option key={warehouse.id} value={warehouse.id}>
+                        {warehouse.name} ({warehouse.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* EXPORT ACTIONS */}
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-400">
+                  Stock information is read-only on this report.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {hasFilters && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-100"
+                    >
+                      Clear all filters
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={exportPDF}
+                    disabled={!rows.length || loading}
+                    className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <svg
+                      className="h-4 w-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      aria-hidden="true"
+                    >
+                      <path d="M7 8V3h10v5" />
+                      <path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2" />
+                      <path d="M7 14h10v7H7z" />
+                    </svg>
+
+                    Preview / Save PDF
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={exportCSV}
+                    disabled={!rows.length || exporting || loading}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {exporting ? "Exporting..." : "Export CSV"}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* TABLE */}
+
+            <StockTable
+              rows={rows}
+              loading={loading}
+              search={search}
+              warehouseId={warehouseId}
+            />
+
+            {/* FOOTER */}
+
+            <div className="flex flex-col gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs leading-5 text-slate-500">
+                Archived products are retained when returned by the report API.
               </p>
 
-              {hasFilters && (
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-100"
-                >
-                  Clear all filters
-                </button>
-              )}
+              <p className="text-xs font-medium text-slate-400">
+                All stock quantities are shown to 3 decimal places.
+              </p>
             </div>
-          </div>
+          </section>
+        </div>
+      </main>
 
-          {/* Table */}
-          <StockTable
-            rows={rows}
-            loading={loading}
-            search={search}
-            warehouseId={warehouseId}
-          />
+      {/* =================================================
+          PRINT STYLES
+      ================================================= */}
 
-          {/* Footer */}
-          <div className="flex flex-col gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs leading-5 text-slate-500">
-              Archived products are retained when returned by the report API.
-            </p>
+      <style jsx global>{`
+  .print-report {
+    display: none;
+  }
 
-            <p className="text-xs font-medium text-slate-400">
-              All stock quantities are shown to 3 decimal places.
-            </p>
-          </div>
-        </section>
-      </div>
-    </main>
+  @media print {
+    @page {
+      size: A4 landscape;
+      margin: 5mm;
+    }
+
+    html,
+    body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      height: auto !important;
+      background: white !important;
+      overflow: visible !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    /* Remove dashboard layout space completely. */
+    .screen-report {
+      display: none !important;
+    }
+
+    body * {
+      visibility: hidden !important;
+    }
+
+    .print-report,
+    .print-report * {
+      visibility: visible !important;
+    }
+
+    .print-report {
+      display: block !important;
+      position: absolute !important;
+      top: 0 !important;
+      left: 0 !important;
+      width: 100% !important;
+      height: auto !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: white !important;
+      color: #111827 !important;
+      font-family: Arial, Helvetica, sans-serif !important;
+      font-size: 7px !important;
+    }
+
+    .print-document {
+      width: 100% !important;
+      height: auto !important;
+    }
+
+    .print-header {
+      margin-bottom: 6px;
+      border-bottom: 2px solid #1e293b;
+      padding-bottom: 5px;
+    }
+
+    .print-header h1 {
+      font-size: 17px;
+      font-weight: 800;
+    }
+
+    .print-header h2 {
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .print-meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3px 10px;
+      margin-top: 5px;
+      font-size: 7px;
+    }
+
+    .print-summary {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+      margin: 6px 0;
+    }
+
+    .print-summary-card {
+      border: 1px solid #cbd5e1;
+      padding: 4px;
+    }
+
+    .print-summary-card p {
+      font-size: 6px;
+      font-weight: 700;
+    }
+
+    .print-summary-card strong {
+      display: block;
+      margin-top: 2px;
+      font-size: 9px;
+    }
+
+    .print-table {
+      width: 100% !important;
+      border-collapse: collapse !important;
+      table-layout: fixed !important;
+      font-size: 5.5px !important;
+    }
+
+    .print-table thead {
+      display: table-header-group !important;
+    }
+
+    .print-table th,
+    .print-table td {
+      border: 1px solid #cbd5e1 !important;
+      padding: 2px !important;
+      vertical-align: top !important;
+      overflow-wrap: anywhere !important;
+    }
+
+    .print-table th {
+      background: #e2e8f0 !important;
+      font-weight: 700 !important;
+    }
+
+    .print-table tbody tr {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+
+    .print-location {
+      margin-bottom: 2px;
+      padding-bottom: 1px;
+      border-bottom: 1px dotted #cbd5e1;
+    }
+
+    .print-footer {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 5px;
+      border-top: 1px solid #cbd5e1;
+      padding-top: 4px;
+      font-size: 6px;
+    }
+  }
+`}</style>
+    </>
   );
 }

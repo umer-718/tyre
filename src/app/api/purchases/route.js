@@ -510,11 +510,17 @@ export async function GET() {
     );
 
     const productResult = await pool.query(
-      `SELECT id, sku, name, regular_price, currency
-       FROM inventory_products
-       WHERE is_active = 1
-       ORDER BY name`
-    );
+  `SELECT
+      id,
+      sku,
+      barcode,
+      name,
+      regular_price,
+      currency
+   FROM inventory_products
+   WHERE is_active = 1
+   ORDER BY name`
+);
 
     let warehouseResult;
 

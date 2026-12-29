@@ -21,6 +21,7 @@ export async function GET() {
      p.id,
      p.sku,
      p.name,
+     p.barcode,
      p.regular_price,
      p.currency,
      COALESCE(pp.retail_price, p.regular_price, 0) AS retail_price,

@@ -360,6 +360,7 @@ export default function ProductPricingPage() {
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [status, setStatus] = useState("ACTIVE");
   const [page, setPage] = useState(1);
 
@@ -381,6 +382,21 @@ export default function ProductPricingPage() {
   const [selectedCustomerProduct, setSelectedCustomerProduct] = useState(null);
 
   const [form, setForm] = useState(EMPTY_FORM);
+
+  useEffect(() => {
+  function handleOutsideClick(event) {
+    if (!event.target.closest("#pricing-search") &&
+        !event.target.closest(".pricing-search-dropdown")) {
+      setSearchOpen(false);
+    }
+  }
+
+  document.addEventListener("mousedown", handleOutsideClick);
+
+  return () => {
+    document.removeEventListener("mousedown", handleOutsideClick);
+  };
+}, []);
 
   // ---------------------------------------------------------
   // PERMISSIONS
@@ -530,7 +546,27 @@ export default function ProductPricingPage() {
     },
     [canView, debouncedSearch, status, page]
   );
+  const dropdownProducts = useMemo(() => {
+  const query = search.trim().toLowerCase();
 
+  if (!query) {
+    return products.slice(0, 10);
+  }
+
+  return products.filter((product) => {
+    const searchable = [
+      product.name,
+      product.sku,
+      product.barcode,
+      product.brand,
+      product.category,
+    ];
+
+    return searchable.some((value) =>
+      String(value || "").toLowerCase().includes(query)
+    );
+  }).slice(0, 10);
+}, [products, search]);
   useEffect(() => {
     if (permissionLoading || !canView) return;
 
@@ -938,42 +974,123 @@ export default function ProductPricingPage() {
 
           <div className="grid gap-3 border-b border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-[minmax(0,1fr)_220px] sm:p-5">
             <div>
-              <label
-                htmlFor="pricing-search"
-                className="mb-1.5 block text-xs font-semibold text-slate-700"
+  <label
+    htmlFor="pricing-search"
+    className="mb-1.5 block text-xs font-semibold text-slate-700"
+  >
+    Search products
+  </label>
+
+  <div className="relative">
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400"
+    >
+      <circle cx="11" cy="11" r="7" />
+      <path d="m16 16 4 4" strokeLinecap="round" />
+    </svg>
+
+    <input
+      id="pricing-search"
+      type="search"
+      value={search}
+      autoComplete="off"
+      onFocus={() => setSearchOpen(true)}
+      onChange={(event) => {
+        setSearch(event.target.value);
+        setPage(1);
+        setSearchOpen(true);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setSearchOpen(false);
+        }
+      }}
+      placeholder="Search name, SKU, barcode or brand..."
+      className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+    />
+
+    {searchOpen && (
+      <div className="pricing-search-dropdown absolute left-0 right-0 top-full z-50 mt-2 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
+
+        <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2.5">
+          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+            Product suggestions
+          </span>
+
+          <span className="text-[10px] text-slate-400">
+            {dropdownProducts.length} products
+          </span>
+        </div>
+
+        {dropdownProducts.length === 0 ? (
+          <div className="px-4 py-7 text-center">
+            <p className="text-xs font-semibold text-slate-600">
+              No matching products
+            </p>
+            <p className="mt-1 text-[10px] text-slate-400">
+              Try another product name, SKU or barcode.
+            </p>
+          </div>
+        ) : (
+          <div className="py-1">
+            {dropdownProducts.map((product) => (
+              <button
+                key={product.id}
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setSearch(product.name || product.sku || "");
+                  setDebouncedSearch(
+                    product.name || product.sku || ""
+                  );
+                  setPage(1);
+                  setSearchOpen(false);
+                }}
+                className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-blue-50"
               >
-                Search products
-              </label>
+                {product.image_url ? (
+                  <img
+                    src={product.image_url}
+                    alt=""
+                    className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                  />
+                ) : (
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-[9px] font-bold text-slate-400">
+                    N/A
+                  </div>
+                )}
 
-              <div className="relative">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                >
-                  <circle cx="11" cy="11" r="7" />
-                  <path d="m16 16 4 4" strokeLinecap="round" />
-                </svg>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-slate-800">
+                    {product.name}
+                  </p>
 
-                <input
-                  id="pricing-search"
-                  type="search"
-                  value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value);
-                    setPage(1);
-                  }}
-                  placeholder="Search name, SKU, barcode or brand..."
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
-              </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-400">
+                    <span>SKU: {product.sku || "—"}</span>
+                    <span>Barcode: {product.barcode || "—"}</span>
+                  </div>
+                </div>
 
-              <p className="mt-1.5 text-[10px] text-slate-400">
-                Search updates automatically.
-              </p>
-            </div>
+                <span className="shrink-0 text-xs font-bold text-slate-700">
+                  {money(product.retail_price)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    )}
+  </div>
+
+  <p className="mt-1.5 text-[10px] text-slate-400">
+    Search by product name, SKU, barcode or brand. Select a suggestion
+    to filter the pricing table.
+  </p>
+</div>
 
             <div>
               <label

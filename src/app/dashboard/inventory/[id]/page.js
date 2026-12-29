@@ -592,8 +592,9 @@ function InventoryProductContent() {
       setProduct(item);
 
       setForm({
-        sku: item.sku || "",
-        name: item.name || "",
+  sku: item.sku || "",
+  barcode: item.barcode || "",
+  name: item.name || "",
         regularPrice: String(item.regular_price ?? ""),
         description: item.description || "",
         brand: item.brand || "",
@@ -1208,8 +1209,9 @@ function InventoryProductContent() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sku: clean(form.sku),
-          name: clean(form.name),
+  sku: clean(form.sku),
+  barcode: clean(form.barcode),
+  name: clean(form.name),
           regularPrice,
           description: form.description,
           brand: form.brand,
@@ -1491,6 +1493,23 @@ function InventoryProductContent() {
                     maxLength={80}
                   />
                 </InfoField>
+
+                <InfoField
+  label="Barcode"
+  value={product.barcode}
+  editing={editing}
+>
+  <input
+    className={inputClass}
+    type="text"
+    value={form.barcode}
+    onChange={(e) => updateField("barcode", e.target.value)}
+    maxLength={100}
+    placeholder="Scan or enter barcode"
+    autoComplete="off"
+    spellCheck={false}
+  />
+</InfoField>
 
                 <InfoField
                   label="Product Name *"

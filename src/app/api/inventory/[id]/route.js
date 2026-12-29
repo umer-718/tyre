@@ -109,6 +109,7 @@ function prepareProduct(product) {
 
   return {
     ...product,
+    barcode: product.barcode || "",
     tags: parseJson(product.tags, []),
     attributes: parseJson(product.attributes, {}),
     is_active: Boolean(product.is_active),
@@ -131,8 +132,6 @@ export async function GET(request, { params }) {
       );
     }
 
-    // Product ID is validated as a positive safe integer.
-    // This avoids the MySQL LIMIT placeholder parsing issue.
     const result = await pool.query(`
       SELECT *
       FROM inventory_products
@@ -181,59 +180,57 @@ export async function GET(request, { params }) {
       warehouseValues
     );
 
-    
-product.warehouse_stock = warehouseStockResult.rows;
+    product.warehouse_stock = warehouseStockResult.rows;
 
-// Fetch actual product bin allocations.
-// Apply the same warehouse access restrictions as warehouse stock.
-let binWarehouseCondition = "";
-const binWarehouseValues = [productId];
+    // Fetch actual product bin allocations.
+    // Apply the same warehouse access restrictions as warehouse stock.
+    let binWarehouseCondition = "";
+    const binWarehouseValues = [productId];
 
-if (Array.isArray(warehouseIds)) {
-  if (warehouseIds.length === 0) {
-    binWarehouseCondition = "AND ibs.warehouse_id IN (NULL)";
-  } else {
-    binWarehouseCondition = `
-      AND ibs.warehouse_id IN (${warehouseIds.map(() => "?").join(", ")})
-    `;
+    if (Array.isArray(warehouseIds)) {
+      if (warehouseIds.length === 0) {
+        binWarehouseCondition = "AND ibs.warehouse_id IN (NULL)";
+      } else {
+        binWarehouseCondition = `
+          AND ibs.warehouse_id IN (${warehouseIds.map(() => "?").join(", ")})
+        `;
 
-    binWarehouseValues.push(...warehouseIds);
-  }
-}
+        binWarehouseValues.push(...warehouseIds);
+      }
+    }
 
-const binLocationsResult = await pool.query(
-  `
-    SELECT
-      ibs.id,
-      ibs.product_id,
-      ibs.warehouse_id,
-      w.name AS warehouse,
-      r.code AS rack,
-      b.code AS bin,
-      ibs.bin_id,
-      ibs.quantity
-    FROM inventory_bin_stock ibs
-    INNER JOIN warehouse_bins b
-      ON b.id = ibs.bin_id
-    INNER JOIN warehouse_racks r
-      ON r.id = b.rack_id
-    INNER JOIN warehouses w
-      ON w.id = ibs.warehouse_id
-    WHERE ibs.product_id = ?
-      AND ibs.quantity > 0
-      ${binWarehouseCondition}
-    ORDER BY w.name, r.code, b.code
-  `,
-  binWarehouseValues
-);
+    const binLocationsResult = await pool.query(
+      `
+        SELECT
+          ibs.id,
+          ibs.product_id,
+          ibs.warehouse_id,
+          w.name AS warehouse,
+          r.code AS rack,
+          b.code AS bin,
+          ibs.bin_id,
+          ibs.quantity
+        FROM inventory_bin_stock ibs
+        INNER JOIN warehouse_bins b
+          ON b.id = ibs.bin_id
+        INNER JOIN warehouse_racks r
+          ON r.id = b.rack_id
+        INNER JOIN warehouses w
+          ON w.id = ibs.warehouse_id
+        WHERE ibs.product_id = ?
+          AND ibs.quantity > 0
+          ${binWarehouseCondition}
+        ORDER BY w.name, r.code, b.code
+      `,
+      binWarehouseValues
+    );
 
-product.bin_locations = binLocationsResult.rows;
+    product.bin_locations = binLocationsResult.rows;
 
-return NextResponse.json({
-  success: true,
-  product,
-});
-
+    return NextResponse.json({
+      success: true,
+      product,
+    });
   } catch (error) {
     console.error("Inventory product GET error:", error);
 
@@ -270,8 +267,6 @@ export async function PATCH(request, { params }) {
     await client.query("BEGIN");
     transactionStarted = true;
 
-    // Validated integer ID is used directly to avoid the
-    // LIMIT ? placeholder issue with the current MySQL adapter.
     const existingResult = await client.query(`
       SELECT *
       FROM inventory_products
@@ -295,6 +290,10 @@ export async function PATCH(request, { params }) {
     const sku = body.sku !== undefined
       ? String(body.sku).trim()
       : existing.sku;
+
+    const barcode = body.barcode !== undefined
+      ? String(body.barcode ?? "").trim() || null
+      : existing.barcode || null;
 
     const name = body.name !== undefined
       ? String(body.name).trim()
@@ -326,6 +325,19 @@ export async function PATCH(request, { params }) {
         {
           success: false,
           message: "SKU is required and must be at most 80 characters.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (barcode !== null && barcode.length > 100) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Barcode must be at most 100 characters.",
         },
         { status: 400 }
       );
@@ -428,6 +440,7 @@ export async function PATCH(request, { params }) {
         UPDATE inventory_products
         SET
           sku = ?,
+          barcode = ?,
           name = ?,
           description = ?,
           regular_price = ?,
@@ -443,6 +456,7 @@ export async function PATCH(request, { params }) {
       `,
       [
         sku,
+        barcode,
         name,
         description || null,
         regularPrice,
@@ -521,6 +535,7 @@ export async function PATCH(request, { params }) {
         product.id,
         JSON.stringify({
           sku: product.sku,
+          barcode: product.barcode || null,
           name: product.name,
           is_active: Boolean(product.is_active),
         }),
@@ -545,8 +560,14 @@ export async function PATCH(request, { params }) {
     }
 
     if (isDuplicateError(error)) {
+      const duplicateMessage = String(error?.message || "").toLowerCase();
+
+      const message = duplicateMessage.includes("barcode")
+        ? "This barcode is already assigned to another product."
+        : "This SKU already exists.";
+
       return NextResponse.json(
-        { success: false, message: "This SKU already exists." },
+        { success: false, message },
         { status: 409 }
       );
     }
@@ -680,6 +701,7 @@ export async function DELETE(request, { params }) {
         product.id,
         JSON.stringify({
           sku: product.sku,
+          barcode: product.barcode || null,
           name: product.name,
         }),
       ]

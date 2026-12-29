@@ -530,19 +530,21 @@ export default function SalesPage() {
   );
 
   const productOptions = useMemo(
-    () =>
-      products.map((product) => ({
-        value: String(product.id),
-        label: `${product.name || "Unnamed Product"}${
-          product.sku ? ` (${product.sku})` : ""
-        }`,
-        searchText: `${product.name || ""} ${product.sku || ""} ${
-          product.barcode || ""
-        } ${product.id}`,
-        exactTerms: [product.sku, product.barcode],
-      })),
-    [products]
-  );
+  () =>
+    products.map((product) => ({
+      value: String(product.id),
+      label: `${product.name || "Unnamed Product"}${
+        product.sku ? ` | SKU: ${product.sku}` : ""
+      }${
+        product.barcode ? ` | Barcode: ${product.barcode}` : ""
+      }`,
+      searchText: `${product.name || ""} ${product.sku || ""} ${
+        product.barcode || ""
+      } ${product.id}`,
+      exactTerms: [product.sku, product.barcode],
+    })),
+  [products]
+);
 
   const binOptions = useMemo(
     () =>

@@ -1,12 +1,14 @@
-
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+
+/* =========================================================
+   HELPERS
+========================================================= */
 
 const today = () => {
   const date = new Date();
-
   return [
     date.getFullYear(),
     String(date.getMonth() + 1).padStart(2, "0"),
@@ -38,14 +40,12 @@ const money = (value, currency = "USD") => {
   }
 };
 
-const number = (value) =>
-  Number(value || 0).toLocaleString("en-US");
+const number = (value) => Number(value || 0).toLocaleString("en-US");
 
 const dateText = (value) => {
   if (!value) return "—";
 
   const date = new Date(value);
-
   if (Number.isNaN(date.getTime())) return String(value);
 
   return date.toLocaleDateString("en-US", {
@@ -55,17 +55,453 @@ const dateText = (value) => {
   });
 };
 
+const escapeHtml = (value) =>
+  String(value ?? "—").replace(/[&<>"']/g, (character) => {
+    const entities = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#039;",
+    };
+
+    return entities[character];
+  });
+
 const inputClass =
   "box-border w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-slate-500 focus:ring-2 focus:ring-slate-100";
 
 const buttonClass =
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
 
 const primaryButtonClass =
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex shrink-0 items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50";
 
 const sectionClass =
   "box-border w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white shadow-sm";
+
+/* =========================================================
+   ACCOUNT REPORT HTML
+========================================================= */
+
+function createAccountReportHtml(account, sales) {
+  const accountSales = sales || [];
+
+  const totalSales = accountSales.reduce(
+    (total, sale) => total + Number(sale.grand_total || 0),
+    0
+  );
+
+  const invoiceRows = accountSales.length
+    ? accountSales
+        .map(
+          (sale) => `
+            <tr>
+              <td>${escapeHtml(sale.invoice_number || `#${sale.id}`)}</td>
+              <td>${escapeHtml(dateText(sale.sale_date))}</td>
+              <td>${escapeHtml(sale.status || "—")}</td>
+              <td class="amount">
+                ${escapeHtml(money(sale.grand_total, sale.currency))}
+              </td>
+            </tr>
+          `
+        )
+        .join("")
+    : `
+        <tr>
+          <td colspan="4" class="empty">
+            No linked sales invoices found for this account.
+          </td>
+        </tr>
+      `;
+
+  return `
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Account Report - ${escapeHtml(account.account_code)}</title>
+
+        <style>
+          * {
+            box-sizing: border-box;
+          }
+
+          body {
+            margin: 0;
+            padding: 32px;
+            background: #f1f5f9;
+            color: #0f172a;
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 13px;
+          }
+
+          .report {
+            width: 100%;
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 35px;
+            background: #fff;
+            border: 1px solid #e2e8f0;
+          }
+
+          .header {
+            display: flex;
+            justify-content: space-between;
+            gap: 20px;
+            padding-bottom: 22px;
+            border-bottom: 2px solid #0f172a;
+          }
+
+          h1 {
+            margin: 0;
+            font-size: 25px;
+          }
+
+          h2 {
+            margin: 28px 0 12px;
+            font-size: 15px;
+          }
+
+          .subtitle {
+            margin-top: 7px;
+            color: #64748b;
+          }
+
+          .report-date {
+            text-align: right;
+            color: #64748b;
+            line-height: 1.7;
+          }
+
+          .summary {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+            margin-top: 22px;
+          }
+
+          .summary-card {
+            padding: 14px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+          }
+
+          .summary-card span {
+            display: block;
+            color: #64748b;
+            font-size: 10px;
+            font-weight: bold;
+            text-transform: uppercase;
+          }
+
+          .summary-card strong {
+            display: block;
+            margin-top: 8px;
+            font-size: 16px;
+            overflow-wrap: anywhere;
+          }
+
+          .details {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+          }
+
+          .detail {
+            padding: 12px;
+            border-radius: 7px;
+            background: #f8fafc;
+          }
+
+          .detail span {
+            display: block;
+            color: #64748b;
+            font-size: 10px;
+            font-weight: bold;
+            text-transform: uppercase;
+          }
+
+          .detail strong {
+            display: block;
+            margin-top: 6px;
+            overflow-wrap: anywhere;
+          }
+
+          table {
+            width: 100%;
+            border-collapse: collapse;
+          }
+
+          th, td {
+            padding: 11px 10px;
+            border-bottom: 1px solid #e2e8f0;
+            text-align: left;
+          }
+
+          th {
+            background: #f8fafc;
+            color: #475569;
+            font-size: 10px;
+            text-transform: uppercase;
+          }
+
+          .amount {
+            text-align: right;
+            font-weight: bold;
+            white-space: nowrap;
+          }
+
+          .empty {
+            padding: 25px;
+            color: #64748b;
+            text-align: center;
+          }
+
+          .note {
+            margin-top: 24px;
+            padding: 14px;
+            border: 1px solid #e2e8f0;
+            border-radius: 7px;
+            background: #f8fafc;
+            color: #475569;
+            line-height: 1.6;
+          }
+
+          .footer {
+            margin-top: 28px;
+            padding-top: 12px;
+            border-top: 1px solid #e2e8f0;
+            color: #94a3b8;
+            font-size: 10px;
+            text-align: center;
+          }
+
+          @media (max-width: 650px) {
+            body {
+              padding: 10px;
+            }
+
+            .report {
+              padding: 18px;
+            }
+
+            .summary {
+              grid-template-columns: repeat(2, 1fr);
+            }
+
+            .details {
+              grid-template-columns: repeat(2, 1fr);
+            }
+          }
+
+          @media print {
+            body {
+              padding: 0;
+              background: white;
+            }
+
+            .report {
+              max-width: none;
+              padding: 0;
+              border: 0;
+            }
+
+            @page {
+              size: A4;
+              margin: 14mm;
+            }
+
+            table {
+              page-break-inside: auto;
+            }
+
+            tr {
+              page-break-inside: avoid;
+            }
+          }
+        </style>
+      </head>
+
+      <body>
+        <main class="report">
+          <header class="header">
+            <div>
+              <h1>Account Activity Report</h1>
+              <div class="subtitle">Chart of Accounts</div>
+            </div>
+
+            <div class="report-date">
+              <strong>Generated</strong><br />
+              ${escapeHtml(dateText(new Date()))}
+            </div>
+          </header>
+
+          <section class="summary">
+            <div class="summary-card">
+              <span>Account Code</span>
+              <strong>${escapeHtml(account.account_code)}</strong>
+            </div>
+
+            <div class="summary-card">
+              <span>Account Type</span>
+              <strong>${escapeHtml(account.account_type)}</strong>
+            </div>
+
+            <div class="summary-card">
+              <span>Transactions</span>
+              <strong>${escapeHtml(number(account.activity?.transaction_count))}</strong>
+            </div>
+
+            <div class="summary-card">
+              <span>Associated Sales Value</span>
+              <strong>${escapeHtml(money(account.activity?.associated_invoice_value))}</strong>
+            </div>
+          </section>
+
+          <h2>Account Information</h2>
+
+          <section class="details">
+            <div class="detail">
+              <span>Account Name</span>
+              <strong>${escapeHtml(account.account_name)}</strong>
+            </div>
+
+            <div class="detail">
+              <span>Account Subtype</span>
+              <strong>${escapeHtml(account.account_subtype)}</strong>
+            </div>
+
+            <div class="detail">
+              <span>Normal Balance</span>
+              <strong>${escapeHtml(account.normal_balance)}</strong>
+            </div>
+
+            <div class="detail">
+              <span>Account Status</span>
+              <strong>${account.is_active ? "Active" : "Inactive"}</strong>
+            </div>
+
+            <div class="detail">
+              <span>First Linked Transaction</span>
+              <strong>${escapeHtml(dateText(account.activity?.first_transaction))}</strong>
+            </div>
+
+            <div class="detail">
+              <span>Latest Linked Transaction</span>
+              <strong>${escapeHtml(dateText(account.activity?.last_transaction))}</strong>
+            </div>
+          </section>
+
+          <h2>Linked Sales Invoices</h2>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Invoice #</th>
+                <th>Date</th>
+                <th>Status</th>
+                <th style="text-align:right">Invoice Value</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              ${invoiceRows}
+            </tbody>
+          </table>
+
+          <section class="summary" style="grid-template-columns: repeat(2, 1fr)">
+            <div class="summary-card">
+              <span>Total Linked Invoices</span>
+              <strong>${escapeHtml(number(accountSales.length))}</strong>
+            </div>
+
+            <div class="summary-card">
+              <span>Total Invoice Value</span>
+              <strong>${escapeHtml(money(totalSales))}</strong>
+            </div>
+          </section>
+
+          <div class="note">
+            This report displays sales invoices that have this account's ID
+            saved as their payment account. It is not a debit/credit ledger
+            or a calculated account balance.
+          </div>
+
+          <div class="footer">
+            Accounting Records · Account Activity Report
+          </div>
+        </main>
+      </body>
+    </html>
+  `;
+}
+
+/* =========================================================
+   PDF PRINTING - NO NEW TAB
+========================================================= */
+
+function printAccountReport(html) {
+  const iframe = document.createElement("iframe");
+
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.style.visibility = "hidden";
+
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    setTimeout(() => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    }, 1000);
+  };
+
+  iframe.onload = () => {
+    try {
+      const frameWindow = iframe.contentWindow;
+
+      if (!frameWindow) {
+        cleanup();
+        alert("Unable to prepare the PDF. Please try again.");
+        return;
+      }
+
+      frameWindow.onafterprint = cleanup;
+
+      setTimeout(() => {
+        frameWindow.focus();
+        frameWindow.print();
+        setTimeout(cleanup, 3000);
+      }, 300);
+    } catch {
+      cleanup();
+      alert("Unable to prepare the PDF. Please try again.");
+    }
+  };
+
+  const frameDocument = iframe.contentDocument;
+
+  if (!frameDocument) {
+    cleanup();
+    alert("Unable to prepare the PDF. Please try again.");
+    return;
+  }
+
+  frameDocument.open();
+  frameDocument.write(html);
+  frameDocument.close();
+}
+
+/* =========================================================
+   COMPONENTS
+========================================================= */
 
 function SummaryCard({ label, value, description, icon }) {
   return (
@@ -101,9 +537,7 @@ function SectionTitle({ title, description, action }) {
   return (
     <div className="mb-4 flex min-w-0 flex-col justify-between gap-2 sm:flex-row sm:items-end">
       <div className="min-w-0">
-        <h2 className="text-base font-bold text-slate-900">
-          {title}
-        </h2>
+        <h2 className="text-base font-bold text-slate-900">{title}</h2>
 
         {description && (
           <p className="mt-1 text-xs leading-5 text-slate-500 sm:text-sm">
@@ -146,22 +580,12 @@ function AccountStatus({ active }) {
   );
 }
 
-function ActivityMethodTable({
-  title,
-  description,
-  rows,
-  methodKey,
-}) {
+function ActivityMethodTable({ title, description, rows, methodKey }) {
   return (
     <div className={`${sectionClass} overflow-hidden`}>
       <div className="min-w-0 border-b border-slate-100 px-4 py-4 sm:px-5">
-        <h3 className="text-sm font-bold text-slate-900">
-          {title}
-        </h3>
-
-        <p className="mt-1 text-xs leading-5 text-slate-500">
-          {description}
-        </p>
+        <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+        <p className="mt-1 text-xs leading-5 text-slate-500">{description}</p>
       </div>
 
       {rows.length === 0 ? (
@@ -175,15 +599,9 @@ function ActivityMethodTable({
           <table className="w-full min-w-[430px] text-sm">
             <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-3 text-left font-bold">
-                  Method
-                </th>
-                <th className="px-4 py-3 text-right font-bold">
-                  Transactions
-                </th>
-                <th className="px-4 py-3 text-right font-bold">
-                  Amount
-                </th>
+                <th className="px-4 py-3 text-left font-bold">Method</th>
+                <th className="px-4 py-3 text-right font-bold">Transactions</th>
+                <th className="px-4 py-3 text-right font-bold">Amount</th>
               </tr>
             </thead>
 
@@ -225,6 +643,10 @@ function DetailField({ label, value }) {
   );
 }
 
+/* =========================================================
+   ACCOUNTING RECORDS PAGE
+========================================================= */
+
 export default function AccountingRecordsPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -233,90 +655,127 @@ export default function AccountingRecordsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState("ALL");
-  const [accountStatusFilter, setAccountStatusFilter] =
-    useState("ALL");
+  const [accountStatusFilter, setAccountStatusFilter] = useState("ALL");
 
   const [from, setFrom] = useState(dateOffset(-29));
   const [to, setTo] = useState(today());
 
   const [selectedAccount, setSelectedAccount] = useState(null);
 
-  useEffect(() => {
-  let cancelled = false;
+  // In-app report preview state
+  const [reportHtml, setReportHtml] = useState("");
+  const [showReportPreview, setShowReportPreview] = useState(false);
 
-  const controller = new AbortController();
+  const previewFrameRef = useRef(null);
 
-  async function fetchRecords() {
-    try {
-      setLoading(true);
-      setError("");
+  /* =========================================================
+     FETCH ACCOUNTING RECORDS
+  ========================================================= */
 
-      const params = new URLSearchParams();
+  const loadRecords = useCallback(
+    async (signal) => {
+      try {
+        setLoading(true);
+        setError("");
 
-      if (from) params.set("from", from);
-      if (to) params.set("to", to);
+        const params = new URLSearchParams();
 
-      const response = await fetch(
-        `/api/accounting/records?${params.toString()}`,
-        {
-          method: "GET",
-          cache: "no-store",
-          signal: controller.signal,
+        if (from) params.set("from", from);
+        if (to) params.set("to", to);
+
+        const response = await fetch(
+          `/api/accounting/records?${params.toString()}`,
+          {
+            method: "GET",
+            cache: "no-store",
+            signal,
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.message || "Unable to load accounting records."
+          );
         }
-      );
 
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.message || "Unable to load accounting records."
-        );
-      }
-
-      if (!cancelled) {
         setData(result);
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setError(err.message || "Unable to load accounting records.");
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
       }
-    } catch (err) {
-      if (!cancelled && err.name !== "AbortError") {
-        setError(
-          err.message || "Unable to load accounting records."
-        );
-      }
-    } finally {
-      if (!cancelled) {
-        setLoading(false);
-      }
-    }
-  }
-
-  fetchRecords();
-
-  return () => {
-    cancelled = true;
-    controller.abort();
-  };
-}, [from, to]);
+    },
+    [from, to]
+  );
 
   useEffect(() => {
-    if (!selectedAccount) return;
+    const controller = new AbortController();
+
+    loadRecords(controller.signal);
+
+    return () => controller.abort();
+  }, [loadRecords]);
+
+  /* =========================================================
+     ESCAPE KEY FOR MODALS
+  ========================================================= */
+
+  useEffect(() => {
+    if (!selectedAccount && !showReportPreview) return;
 
     const handleEscape = (event) => {
       if (event.key === "Escape") {
-        setSelectedAccount(null);
+        if (showReportPreview) {
+          setShowReportPreview(false);
+        } else {
+          setSelectedAccount(null);
+        }
       }
     };
 
     window.addEventListener("keydown", handleEscape);
 
-    return () => {
-      window.removeEventListener("keydown", handleEscape);
-    };
-  }, [selectedAccount]);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [selectedAccount, showReportPreview]);
+
+  /* =========================================================
+     REPORT ACTIONS
+  ========================================================= */
+
+  const openReportPreview = (account, sales) => {
+    const html = createAccountReportHtml(account, sales);
+    setReportHtml(html);
+    setShowReportPreview(true);
+  };
+
+  const downloadAccountReport = (account, sales) => {
+    const html = createAccountReportHtml(account, sales);
+    printAccountReport(html);
+  };
+
+  const printPreviewReport = () => {
+    if (!reportHtml) return;
+    printAccountReport(reportHtml);
+  };
+
+  /* =========================================================
+     DATA
+  ========================================================= */
 
   const accounts = data?.accounts || [];
   const summary = data?.summary || {};
   const unallocated = data?.unallocated_activity || {};
   const salesTransactions = data?.sales_transactions || [];
+
+  /* =========================================================
+     FILTER ACCOUNTS
+  ========================================================= */
 
   const filteredAccounts = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -335,8 +794,7 @@ export default function AccountingRecordsPage() {
         (statusFilter === "UNUSED" && !account.activity?.applied);
 
       const matchesType =
-        typeFilter === "ALL" ||
-        account.account_type === typeFilter;
+        typeFilter === "ALL" || account.account_type === typeFilter;
 
       const matchesAccountStatus =
         accountStatusFilter === "ALL" ||
@@ -350,22 +808,23 @@ export default function AccountingRecordsPage() {
         matchesAccountStatus
       );
     });
-  }, [
-    accounts,
-    search,
-    statusFilter,
-    typeFilter,
-    accountStatusFilter,
-  ]);
+  }, [accounts, search, statusFilter, typeFilter, accountStatusFilter]);
+
+  /* =========================================================
+     SELECTED ACCOUNT SALES
+  ========================================================= */
 
   const selectedAccountSales = useMemo(() => {
     if (!selectedAccount) return [];
 
     return salesTransactions.filter(
-      (sale) =>
-        String(sale.account_id) === String(selectedAccount.id)
+      (sale) => String(sale.account_id) === String(selectedAccount.id)
     );
   }, [selectedAccount, salesTransactions]);
+
+  /* =========================================================
+     DATE PRESETS
+  ========================================================= */
 
   const applyPreset = (preset) => {
     const year = new Date().getFullYear();
@@ -426,6 +885,10 @@ export default function AccountingRecordsPage() {
     ["All time", "ALL"],
   ];
 
+  /* =========================================================
+     LOADING SCREEN
+  ========================================================= */
+
   if (loading && !data) {
     return (
       <div className="box-border flex min-h-[50vh] w-full min-w-0 max-w-full items-center justify-center px-4 sm:px-6 lg:px-8">
@@ -439,6 +902,10 @@ export default function AccountingRecordsPage() {
     );
   }
 
+  /* =========================================================
+     ERROR SCREEN
+  ========================================================= */
+
   if (error && !data) {
     return (
       <div className="box-border w-full min-w-0 max-w-full px-4 py-6 sm:px-6 lg:px-8">
@@ -447,20 +914,24 @@ export default function AccountingRecordsPage() {
             Unable to load accounting records
           </h2>
 
-          <p className="mt-2 break-words text-sm text-slate-600">
-            {error}
-          </p>
+          <p className="mt-2 break-words text-sm text-slate-600">{error}</p>
 
           <button
-            onClick={loadRecords}
+            type="button"
+            onClick={() => loadRecords()}
+            disabled={loading}
             className={`${primaryButtonClass} mt-5`}
           >
-            Try Again
+            {loading ? "Loading..." : "Try Again"}
           </button>
         </div>
       </div>
     );
   }
+
+  /* =========================================================
+     MAIN PAGE
+  ========================================================= */
 
   return (
     <main className="box-border w-full min-w-0 max-w-full space-y-5 overflow-x-clip px-4 pb-8 pt-5 sm:px-6 lg:px-8">
@@ -470,10 +941,7 @@ export default function AccountingRecordsPage() {
         <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
-              <Link
-                href="/dashboard"
-                className="transition hover:text-slate-900"
-              >
+              <Link href="/dashboard" className="transition hover:text-slate-900">
                 Dashboard
               </Link>
 
@@ -512,23 +980,25 @@ export default function AccountingRecordsPage() {
 
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <button
-              onClick={loadRecords}
+              type="button"
+              onClick={() => loadRecords()}
               disabled={loading}
               className={buttonClass}
             >
-              <span className={loading ? "animate-spin" : ""}>↻</span>
               {loading ? "Refreshing..." : "Refresh"}
             </button>
 
             <Link
-  href="/dashboard/chart-of-accounts"
-  className={primaryButtonClass}
->
-  Back to Chart of Accounts
-</Link>
+              href="/dashboard/chart-of-accounts"
+              className={primaryButtonClass}
+            >
+              Back to Chart of Accounts
+            </Link>
           </div>
         </div>
       </header>
+
+      {/* ERROR MESSAGE */}
 
       {error && (
         <div className="flex min-w-0 items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -549,16 +1019,14 @@ export default function AccountingRecordsPage() {
       <section className={`${sectionClass} p-4 sm:p-5`}>
         <div className="flex min-w-0 flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div className="min-w-0">
-            <h2 className="text-sm font-bold text-slate-900">
-              Report Period
-            </h2>
-
+            <h2 className="text-sm font-bold text-slate-900">Report Period</h2>
             <p className="mt-1 text-xs text-slate-500">
               Filter accounting activity by transaction date.
             </p>
           </div>
 
           <button
+            type="button"
             onClick={clearFilters}
             className={buttonClass}
           >
@@ -568,6 +1036,8 @@ export default function AccountingRecordsPage() {
 
         <div className="mt-4 flex min-w-0 flex-wrap gap-2">
           {datePresets.map(([label, value]) => {
+            const year = new Date().getFullYear();
+
             const active =
               (value === "ALL" && !from && !to) ||
               (value === "TODAY" && from === today() && to === today()) ||
@@ -580,11 +1050,11 @@ export default function AccountingRecordsPage() {
               (value === "6M" && from === dateOffset(-182) && to === today()) ||
               (value === "12M" && from === dateOffset(-364) && to === today()) ||
               (value === "THIS_YEAR" &&
-                from === `${new Date().getFullYear()}-01-01` &&
+                from === `${year}-01-01` &&
                 to === today()) ||
               (value === "PREVIOUS_YEAR" &&
-                from === `${new Date().getFullYear() - 1}-01-01` &&
-                to === `${new Date().getFullYear() - 1}-12-31`);
+                from === `${year - 1}-01-01` &&
+                to === `${year - 1}-12-31`);
 
             return (
               <button
@@ -714,7 +1184,7 @@ export default function AccountingRecordsPage() {
                 </h2>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  Review account usage and linked sales transactions.
+                  Click an account code to view its details, preview or download its report.
                 </p>
               </div>
 
@@ -756,9 +1226,7 @@ export default function AccountingRecordsPage() {
 
               <select
                 value={accountStatusFilter}
-                onChange={(event) =>
-                  setAccountStatusFilter(event.target.value)
-                }
+                onChange={(event) => setAccountStatusFilter(event.target.value)}
                 className={inputClass}
               >
                 <option value="ALL">All account statuses</option>
@@ -770,47 +1238,36 @@ export default function AccountingRecordsPage() {
         </div>
 
         <div className="w-full min-w-0 max-w-full overflow-x-auto">
-          <table className="w-full min-w-[1050px] text-sm">
+          <table className="w-full min-w-[950px] text-sm">
             <thead className="bg-slate-50">
               <tr className="text-[10px] uppercase tracking-wider text-slate-500">
                 <th className="px-4 py-3 text-left font-bold sm:px-5">
                   Account Code
                 </th>
-                <th className="px-4 py-3 text-left font-bold">
-                  Account Name
-                </th>
-                <th className="px-4 py-3 text-left font-bold">
-                  Type
-                </th>
-                <th className="px-4 py-3 text-left font-bold">
-                  Normal Balance
-                </th>
-                <th className="px-4 py-3 text-right font-bold">
-                  Transactions
-                </th>
+                <th className="px-4 py-3 text-left font-bold">Account Name</th>
+                <th className="px-4 py-3 text-left font-bold">Type</th>
+                <th className="px-4 py-3 text-left font-bold">Normal Balance</th>
+                <th className="px-4 py-3 text-right font-bold">Transactions</th>
                 <th className="px-4 py-3 text-right font-bold">
                   Associated Sales Value
                 </th>
-                <th className="px-4 py-3 text-center font-bold">
-                  Activity
-                </th>
-                <th className="px-4 py-3 text-center font-bold">
-                  Status
-                </th>
-                <th className="px-4 py-3 text-center font-bold">
-                  Details
-                </th>
+                <th className="px-4 py-3 text-center font-bold">Activity</th>
+                <th className="px-4 py-3 text-center font-bold">Status</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-100">
               {filteredAccounts.map((account) => (
-                <tr
-                  key={account.id}
-                  className="transition hover:bg-slate-50"
-                >
-                  <td className="whitespace-nowrap px-4 py-3.5 font-bold text-slate-900 sm:px-5">
-                    {account.account_code}
+                <tr key={account.id} className="transition hover:bg-slate-50">
+                  <td className="whitespace-nowrap px-4 py-3.5 font-bold sm:px-5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAccount(account)}
+                      className="rounded font-bold text-blue-700 underline decoration-blue-200 underline-offset-4 transition hover:text-blue-900 hover:decoration-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                      title="Open account details"
+                    >
+                      {account.account_code}
+                    </button>
                   </td>
 
                   <td className="px-4 py-3.5">
@@ -848,25 +1305,12 @@ export default function AccountingRecordsPage() {
                   <td className="px-4 py-3.5 text-center">
                     <AccountStatus active={account.is_active} />
                   </td>
-
-                  <td className="px-4 py-3.5 text-center">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedAccount(account)}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50"
-                    >
-                      View details
-                    </button>
-                  </td>
                 </tr>
               ))}
 
               {filteredAccounts.length === 0 && (
                 <tr>
-                  <td
-                    colSpan={9}
-                    className="px-5 py-12 text-center"
-                  >
+                  <td colSpan={8} className="px-5 py-12 text-center">
                     <p className="text-sm font-semibold text-slate-600">
                       No accounts found
                     </p>
@@ -876,6 +1320,7 @@ export default function AccountingRecordsPage() {
                     </p>
 
                     <button
+                      type="button"
                       onClick={() => {
                         setSearch("");
                         setStatusFilter("ALL");
@@ -898,7 +1343,7 @@ export default function AccountingRecordsPage() {
             Showing {number(filteredAccounts.length)} of {number(accounts.length)} accounts
           </span>
 
-          <span>Scroll horizontally to view all columns</span>
+          <span>Click an account code to open details</span>
         </div>
       </section>
 
@@ -1007,7 +1452,7 @@ export default function AccountingRecordsPage() {
 
         <ul className="mt-4 grid min-w-0 grid-cols-1 gap-3 text-xs leading-5 text-slate-600 lg:grid-cols-2">
           <li className="rounded-lg border border-slate-200 bg-white p-3">
-            Sales activity is associated with the account saved in
+            Sales activity is associated with
             <strong> inventory_sales.payment_account_id</strong>.
           </li>
 
@@ -1085,8 +1530,6 @@ export default function AccountingRecordsPage() {
             </div>
 
             <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
-              {/* DETAIL SUMMARY */}
-
               <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <SummaryCard
                   label="Account Code"
@@ -1100,20 +1543,14 @@ export default function AccountingRecordsPage() {
 
                 <SummaryCard
                   label="Transactions"
-                  value={number(
-                    selectedAccount.activity?.transaction_count
-                  )}
+                  value={number(selectedAccount.activity?.transaction_count)}
                 />
 
                 <SummaryCard
                   label="Associated Sales Value"
-                  value={money(
-                    selectedAccount.activity?.associated_invoice_value
-                  )}
+                  value={money(selectedAccount.activity?.associated_invoice_value)}
                 />
               </div>
-
-              {/* ACCOUNT INFORMATION */}
 
               <div className="min-w-0 rounded-xl border border-slate-200 p-4">
                 <h3 className="text-sm font-bold text-slate-900">
@@ -1143,21 +1580,15 @@ export default function AccountingRecordsPage() {
 
                   <DetailField
                     label="First Linked Transaction"
-                    value={dateText(
-                      selectedAccount.activity?.first_transaction
-                    )}
+                    value={dateText(selectedAccount.activity?.first_transaction)}
                   />
 
                   <DetailField
                     label="Latest Linked Transaction"
-                    value={dateText(
-                      selectedAccount.activity?.last_transaction
-                    )}
+                    value={dateText(selectedAccount.activity?.last_transaction)}
                   />
                 </div>
               </div>
-
-              {/* LINKED SALES */}
 
               <div className="min-w-0">
                 <div className="mb-3 flex min-w-0 flex-col justify-between gap-2 sm:flex-row sm:items-center">
@@ -1184,13 +1615,8 @@ export default function AccountingRecordsPage() {
                           Invoice #
                         </th>
 
-                        <th className="px-4 py-3 text-left font-bold">
-                          Date
-                        </th>
-
-                        <th className="px-4 py-3 text-left font-bold">
-                          Status
-                        </th>
+                        <th className="px-4 py-3 text-left font-bold">Date</th>
+                        <th className="px-4 py-3 text-left font-bold">Status</th>
 
                         <th className="px-4 py-3 text-right font-bold">
                           Invoice Value
@@ -1200,10 +1626,7 @@ export default function AccountingRecordsPage() {
 
                     <tbody className="divide-y divide-slate-100">
                       {selectedAccountSales.map((sale) => (
-                        <tr
-                          key={sale.id}
-                          className="hover:bg-slate-50"
-                        >
+                        <tr key={sale.id} className="hover:bg-slate-50">
                           <td className="px-4 py-3 font-semibold text-slate-900">
                             {sale.invoice_number || `#${sale.id}`}
                           </td>
@@ -1250,14 +1673,101 @@ export default function AccountingRecordsPage() {
               </div>
             </div>
 
-            <div className="flex shrink-0 justify-end border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
+            {/* MODAL FOOTER */}
+
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openReportPreview(selectedAccount, selectedAccountSales)
+                  }
+                  className={buttonClass}
+                >
+                  Preview
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadAccountReport(selectedAccount, selectedAccountSales)
+                  }
+                  className={primaryButtonClass}
+                >
+                  Download PDF
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => setSelectedAccount(null)}
-                className={primaryButtonClass}
+                className={buttonClass}
               >
                 Close Details
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REPORT PREVIEW MODAL - SAME PAGE */}
+
+      {showReportPreview && reportHtml && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/70 p-2 backdrop-blur-sm sm:p-5"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setShowReportPreview(false);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="report-preview-title"
+            className="flex h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6">
+              <div>
+                <h2
+                  id="report-preview-title"
+                  className="text-base font-bold text-slate-900"
+                >
+                  Account Report Preview
+                </h2>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Preview your report before saving it as a PDF.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={printPreviewReport}
+                  className={primaryButtonClass}
+                >
+                  Download PDF
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowReportPreview(false)}
+                  className={buttonClass}
+                >
+                  Close Preview
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 bg-slate-100 p-2 sm:p-4">
+              <iframe
+                ref={previewFrameRef}
+                title="Account report preview"
+                srcDoc={reportHtml}
+                className="h-full w-full rounded-lg border border-slate-200 bg-white"
+                sandbox="allow-same-origin"
+              />
             </div>
           </div>
         </div>

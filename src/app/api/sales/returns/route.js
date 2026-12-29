@@ -137,9 +137,10 @@ export async function GET(request) {
             si.product_id,
 
             p.name AS product_name,
-            p.sku,
+p.sku,
+p.barcode,
 
-            si.warehouse_id,
+si.warehouse_id,
             w.name AS warehouse_name,
 
             si.bin_id,
